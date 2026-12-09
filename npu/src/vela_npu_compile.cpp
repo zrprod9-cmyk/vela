@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Vela-Qualcomm-QNN-linking-exception
 #include "qnn_abi_minimal.h"
+#include "qnn_soc_compat.h"
 
 #include <algorithm>
 #include <chrono>
@@ -696,6 +697,15 @@ int main(int argc, char** argv) {
   if (!loadEntryPayload(wf, blobs, *target, subgraphs)) {
     std::fprintf(stderr, "FAIL: failed loading entry payload for %s\n", graphEntry.c_str());
     return 1;
+  }
+
+  int realSid = 0;
+  const char* why = nullptr;
+  if (const char* mapped = velaSocCompatInit(&realSid, &why)) {
+    if (verbose) {
+      std::fprintf(stderr, "vela-npu-compile: soc_id compat real=%d -> QNN=%.*s (%s)\n",
+                   realSid, static_cast<int>(strcspn(mapped, "\r\n")), mapped, why ? why : "compat");
+    }
   }
 
   void* h = dlopen(libPath.c_str(), RTLD_NOW | RTLD_LOCAL);

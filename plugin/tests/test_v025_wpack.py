@@ -182,6 +182,25 @@ class TestV025Wpack(unittest.TestCase):
             self.assertIn(f"--compiler-bin {os.path.join(wp_dir, 'bin', 'vela-npu-compile')}", unit_wp)
             self.assertIn("--graphs nf4_k1h,cunny_m2x_540_d2s2", unit_wp)
 
+    def test_soc_id_682_g3_gen3_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "proc", "device-tree"), exist_ok=True)
+            os.makedirs(os.path.join(td, "sys", "devices", "soc0"), exist_ok=True)
+            with open(os.path.join(td, "proc", "device-tree", "compatible"), "wb") as f:
+                f.write(b"ayaneo,konkr-pocket-fit\0qcom,unknown\0")
+            with open(os.path.join(td, "sys", "devices", "soc0", "soc_id"), "w", encoding="utf-8") as f:
+                f.write("682\n")
+            with open(os.path.join(td, "sys", "devices", "soc0", "machine"), "w", encoding="utf-8") as f:
+                f.write("KONKR Pocket FIT\n")
+            dev = device.detect(td)
+            self.assertEqual(dev["soc"], device.SM8650)
+            self.assertEqual(dev["npu_arch"], "v75")
+            self.assertEqual(dev["gpu"], "Adreno 750")
+            pol = device.policy(dev)
+            self.assertTrue(pol["npu"])
+            self.assertTrue(pol["fsr4"])
+            self.assertTrue(pol["fsr4fast"])
+
 
 if __name__ == "__main__":
     unittest.main()

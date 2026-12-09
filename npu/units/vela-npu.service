@@ -46,7 +46,7 @@ Restart=on-failure
 RestartSec=3
 # 2 = bad options, 4 = every socket name is held by another daemon: a restart cannot help.
 RestartPreventExitStatus=2 4
-TimeoutStartSec=40
+TimeoutStartSec=60
 TimeoutStopSec=10
 KillMode=mixed
 NoNewPrivileges=yes

@@ -54,6 +54,7 @@
 #define _GNU_SOURCE 1
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include "qnn_soc_compat.h"
 #ifdef FSR4NPUD_CLEAN_QNN_ABI
 #include "qnn_abi_minimal.h"
 #else
@@ -492,7 +493,7 @@ static int detectHtpArchSysfs() {
     if (fscanf(f, "%d", &sid) == 1) {
       fclose(f);
       if (sid == 519 || sid == 536 || sid == 603) return 73;
-      if (sid == 557 || sid == 577 || sid == 657 || sid == 658) return 75;
+      if (sid == 557 || sid == 577 || sid == 657 || sid == 658 || sid == 682) return 75;
       if (sid == 618 || sid == 639 || sid == 706) return 79;
       if (sid == 660 || sid == 661) return 81;
     } else fclose(f);
@@ -503,7 +504,7 @@ static int detectHtpArchSysfs() {
     for (size_t i = 0; i < n; ) {
       const char* s = buf + i;
       if (!strcmp(s, "qcom,sm8550") || !strcmp(s, "qcom,qcs8550")) return 73;
-      if (!strcmp(s, "qcom,sm8650") || !strcmp(s, "qcom,qcs8650") || !strcmp(s, "qcom,sm8650p")) return 75;
+      if (!strcmp(s, "qcom,sm8650") || !strcmp(s, "qcom,qcs8650") || !strcmp(s, "qcom,sm8650p") || !strcmp(s, "qcom,sm8650q") || !strcmp(s, "qcom,sm8650-q")) return 75;
       if (!strcmp(s, "qcom,sm8750") || !strcmp(s, "qcom,sun") || !strcmp(s, "qcom,sunp")) return 79;
       if (!strcmp(s, "qcom,sm8850") || !strcmp(s, "qcom,kaanapali") || !strcmp(s, "qcom,canoe") || !strcmp(s, "qcom,canoep")) return 81;
       i += strlen(s) + 1;
@@ -546,6 +547,11 @@ static QnnHtpPerfInfrastructure_ExpVoltageCorner_t cornerToExp(uint32_t c) {
 #define QK(x) do { Qnn_ErrorHandle_t e_ = (x); if (e_ != QNN_SUCCESS) { logf("FAIL %s = 0x%lx", #x, (unsigned long)e_); return false; } } while (0)
 static bool qnnOpen() {   // backend, device, power id, rpcmem: the fastrpc session of this process; no graph
   double t0 = now_ms();
+  int realSid = 0;
+  const char* why = nullptr;
+  if (const char* mapped = velaSocCompatInit(&realSid, &why)) {
+    logf("soc_id compat: real=%d -> QNN=%.*s (%s)", realSid, (int)strcspn(mapped, "\r\n"), mapped, why ? why : "compat");
+  }
   void* hs = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL); void* hb = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL); void* hr = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
 #ifdef FSR4NPUD_AS_LIBRARY
   gQnnSystemSo = hs; gQnnHtpSo = hb; gRpcSo = hr;

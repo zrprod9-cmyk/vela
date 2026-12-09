@@ -14,12 +14,12 @@
 set -u
 umask 022
 export LC_ALL=C
-VER=39
-# TAG: the release that carries vela-npu-sysext-39.raw (Vela 0.25.0; the image is attached to that release as an asset)
-TAG=v0.25.0
+VER=40
+# TAG: the release that carries vela-npu-sysext-40.raw (Vela 0.25.1; the image is attached to that release as an asset)
+TAG=v0.25.1
 BASE_URL="https://github.com/zrprod9-cmyk/vela/releases/download/$TAG"
 IMAGE=vela-npu-sysext-$VER.raw
-IMAGE_SHA256=f93945978e24e8be398bcb16d8839961d638c12f696ad6940dbcd8acb115d99c
+IMAGE_SHA256=05834af383aeef5b697af795d7634755718bbe730e79e959b0e7cd6378d89a8c
 EXT=/var/lib/extensions
 QDIR=/var/lib/extensions/armada-vela-npu-qnn
 # One daemon serves all graphs (one cDSP session). The graphs are loaded on first use, so the check below loads each one in turn.
@@ -133,7 +133,7 @@ if [ -n "$DT" ]; then
   compat=$(tr '\0' '\n' < "$DT" 2>/dev/null)
   sid=$(cat /sys/devices/soc0/soc_id 2>/dev/null || true)
   if echo "$compat" | grep -qx "qcom,sm8550" || echo "$compat" | grep -qx "qcom,qcs8550" || [ "$sid" = 519 ] || [ "$sid" = 536 ] || [ "$sid" = 603 ]; then CHIP=SM8550
-  elif echo "$compat" | grep -qx "qcom,sm8650" || echo "$compat" | grep -qx "qcom,sm8650p" || echo "$compat" | grep -qx "qcom,sm8650q" || echo "$compat" | grep -qx "qcom,sm8650-q" || echo "$compat" | grep -qx "qcom,qcs8650" || [ "$sid" = 557 ] || [ "$sid" = 577 ] || [ "$sid" = 657 ] || [ "$sid" = 658 ]; then CHIP=SM8650
+  elif echo "$compat" | grep -qx "qcom,sm8650" || echo "$compat" | grep -qx "qcom,sm8650p" || echo "$compat" | grep -qx "qcom,sm8650q" || echo "$compat" | grep -qx "qcom,sm8650-q" || echo "$compat" | grep -qx "qcom,qcs8650" || [ "$sid" = 557 ] || [ "$sid" = 577 ] || [ "$sid" = 657 ] || [ "$sid" = 658 ] || [ "$sid" = 682 ]; then CHIP=SM8650
   elif echo "$compat" | grep -qx "qcom,sm8750" || echo "$compat" | grep -qx "qcom,sun" || echo "$compat" | grep -qx "qcom,sunp" || [ "$sid" = 618 ] || [ "$sid" = 639 ] || [ "$sid" = 706 ]; then CHIP=SM8750
   elif echo "$compat" | grep -qx "qcom,kaanapali" || echo "$compat" | grep -qx "qcom,sm8850" || echo "$compat" | grep -qx "qcom,canoe" || echo "$compat" | grep -qx "qcom,canoep" || [ "$sid" = 660 ] || [ "$sid" = 661 ]; then CHIP=SM8850
   else fail "the NPU graphs are built for Snapdragon 8 Gen 2 (SM8550), 8 Gen 3 (SM8650), 8 Elite (SM8750) and 8 Elite Gen 5 (SM8850) only; on this chip Vela runs FSR 4 on the GPU"; fi

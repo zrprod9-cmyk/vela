@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.1 (2026-12-09, with NPU Package 40)
+
+- **Snapdragon 8 Elite (AYN Odin 3) and 8 Elite Gen 5 install fix:**
+  - Fixed the NPU system package failing to start during installation on Snapdragon 8 Elite and 8 Elite Gen 5 handhelds by removing an outdated startup mount rule left over from earlier packages.
+- **Snapdragon G3 Gen 3 (KONKR Pocket FIT) NPU startup fix:**
+  - Fixed the NPU service failing to start on Snapdragon G3 Gen 3 handhelds whose chip identifier was not recognized by the NPU driver, and added automatic compatibility for similar Snapdragon handheld variants.
+- *Uses NPU Package 40 (available via the in-panel NPU updater or `install-vela-npu.sh`).*
+
 ## 0.25.0 (2026-12-09, with NPU Package 39)
 
 - **Much smaller NPU Package download and built-in multi-chip support:**

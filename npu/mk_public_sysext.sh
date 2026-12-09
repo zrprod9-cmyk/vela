@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds the Vela NPU system part, package 39: the systemd system extension vela-npu-sysext-39.raw (Vela v0.25.0).
+# Builds the Vela NPU system part, package 40: the systemd system extension vela-npu-sysext-40.raw (Vela v0.25.1).
 # Changes vs package 38:
 #   - Universal VWP2 packs (packs/*.wpack) + on-device HTP Prepare compilation (vela-npu-compile + libQnnHtpPrepare.so)
 #     into persistent /var/cache/vela-npu across all 4 HTP targets (v73/low4/v79/v81), shrinking the extension >4x.
 # Reproducible: fixed SOURCE_DATE_EPOCH, all-root, no xattrs, 1 thread (two builds give the same sha256).
 set -e
 umask 022
-VER=39
+VER=40
 EPOCH=1761955200   # 2025-11-01 00:00 UTC
 SYSLIB=/usr/lib64/vela-npu
 dnf -y -q install squashfs-tools patchelf binutils >/dev/null 2>&1 || true
@@ -39,7 +39,7 @@ G79=${GRAPHS_V79:-}; G81=${GRAPHS_V81:-}; DROPIN=$P; GLOW=${GRAPHS_LOW:-}; GANF=
 GSR=${GRAPHS_SR:-}; GFG=${GRAPHS_FG:-}
 T=$(mktemp -d /tmp/velapub.XXXXXX); chmod 0755 $T
 L=$T$SYSLIB; D=$T/usr/share/licenses/armada-vela-npu
-mkdir -p $L $L/packs $T/usr/bin $T/usr/lib/udev/rules.d $T/usr/lib/systemd/system/vela-npu-setup.service.d $T/usr/lib/systemd/system/vela-npu.service.d $T/usr/lib/extension-release.d $T/usr/lib/modules-load.d $T/usr/lib/rfsa/adsp $D
+mkdir -p $L $L/packs $T/usr/bin $T/usr/lib/udev/rules.d $T/usr/lib/systemd/system/vela-npu-setup.service.d $T/usr/lib/extension-release.d $T/usr/lib/modules-load.d $T/usr/lib/rfsa/adsp $D
 install -m 0755 $FR/lib/libcdsprpc.so.1.0.0 $FR/lib/libcdsp_default_listener.so.1.0.0 $L/
 ln -s libcdsprpc.so.1.0.0 $L/libcdsprpc.so.1; ln -s libcdsprpc.so.1 $L/libcdsprpc.so
 ln -s libcdsp_default_listener.so.1.0.0 $L/libcdsp_default_listener.so.1; ln -s libcdsp_default_listener.so.1 $L/libcdsp_default_listener.so
@@ -64,7 +64,6 @@ install -m 0644 $P/70-vela-npu.rules $T/usr/lib/udev/rules.d/70-vela-npu.rules
 install -m 0644 $P/vela-npu.service $P/vela-npu-listener.service $P/vela-npu-setup.service $T/usr/lib/systemd/system/
 install -m 0644 $P/vela-npu.conf $T/usr/lib/modules-load.d/vela-npu.conf
 install -m 0644 $DROPIN/vela-npu-setup-chip.conf $T/usr/lib/systemd/system/vela-npu-setup.service.d/50-vela-npu-chip.conf
-install -m 0644 $DROPIN/vela-npu-chip.conf $T/usr/lib/systemd/system/vela-npu.service.d/50-vela-npu-chip.conf
 install -m 0644 $FSRC/LICENSE.txt $D/fastrpc-BSD-3-Clause.txt
 QLIC_FILES="ec1dccfdcba5c6e64126e84199b8362bf4999107bfa567ebe831dbb4c461692b LICENSE.pdf Qualcomm-AI-Stack-LICENSE.pdf
 c8a22fa8b9ed3e9266c4a3366965474cef5cb147ee2a1f33e488bbb24a071c09 QNN_NOTICE.txt QNN_NOTICE.txt"
