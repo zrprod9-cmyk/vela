@@ -374,6 +374,24 @@ def plan(args, env, kits=None, run=subprocess.run):
     return [*argv, *args, *extra], out
 
 
+# ---- MetalFX: macOS games through Machlator (metalfx.py) -------------------------------------------------------------
+
+def metalfx_env(appid, kits=None):
+    """The environment of the game's MetalFX kit (<kits>/<appid>/metalfx.json, written by the panel: VK_LAYER_VELA_mtlfx and
+    its FSR 4), or {}: no kit, or the kit is off. Only VELA_*, FSR4_VK_* and DISABLE_VELA_* names are taken."""
+    if not appid:
+        return {}
+    try:
+        with open(os.path.join(kits or KITS, appid, "metalfx.json"), encoding="utf-8") as f:
+            kit = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(kit, dict) or not kit.get("on") or not isinstance(kit.get("env"), dict):
+        return {}
+    return {str(k): str(v) for k, v in kit["env"].items()
+            if re.match(r"^(VELA_[A-Z0-9_]+|FSR4_VK_[A-Z0-9_]+)$", str(k))}
+
+
 # ---- CRASHREP: the game's stderr, kept per run ------------------------------------------------------------------------
 
 def stderr_dir(env, kits=None):
@@ -716,6 +734,15 @@ def main(argv=None):
             os.execvpe(cmd[0], cmd, env)
         except (OSError, ValueError) as e:
             log(f"overlay launch failed: {e}", app_id(os.environ))
+    # MetalFX (a macOS game through Machlator): its layer's variables; the player's own values win
+    try:
+        mfx = metalfx_env(app_id(os.environ, KITS))
+        if mfx:
+            for k, v in mfx.items():
+                os.environ.setdefault(k, v)
+            log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
+    except Exception as e:  # never in the way of the game
+        log(f"MetalFX kit left out: {e}", app_id(os.environ))
     base_env = dict(os.environ)
     gdir = _standby_game_dir(args, base_env, kits=KITS)
     extra = inject_npufg_standby(base_env, args=args, game_dir=gdir, kits=KITS)

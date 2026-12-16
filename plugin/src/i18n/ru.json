@@ -507,5 +507,16 @@
   "npu_extra.fg.offTag": "Без генерации",
   "npu_extra.fg.balancedTag": "Авто · 2×/3×",
   "npu_extra.fg.sharpestTag": "Ультра · Макс.",
-  "npu_extra.fg.streamTag": "2× · 0 мс"
+  "npu_extra.fg.streamTag": "2× · 0 мс",
+  "metalfx.title": "MetalFX → FSR 4 (игра для macOS)",
+  "metalfx.desc": "Эта игра запускается через Machlator. Vela заменяет FSR 3.1, который Machlator использует для апскейлера MetalFX в игре, на AMD FSR 4 — на NPU, если установлен компонент NPU. Включите MetalFX в настройках графики игры.",
+  "metalfx.tag.off": "FSR 3.1 от Machlator",
+  "metalfx.pill.npu": "FSR 4 · NPU",
+  "metalfx.pill.gpu": "FSR 4 · GPU",
+  "metalfx.pill.off": "FSR 3.1 (выкл.)",
+  "metalfx.pill.fsr3": "FSR 3.1",
+  "metalfx.pill.waiting": "Ожидание MetalFX",
+  "metalfx.missing": "В этой сборке Vela нет слоя MetalFX.",
+  "metalfx.hint.running": "Выключение действует сразу; FSR 4 / FSR 4 Fast — при следующем запуске игры.",
+  "metalfx.hint.idle": "Действует при следующем запуске игры."
 }
