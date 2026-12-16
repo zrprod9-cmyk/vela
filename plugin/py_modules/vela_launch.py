@@ -378,7 +378,7 @@ def plan(args, env, kits=None, run=subprocess.run):
 
 def metalfx_env(appid, kits=None):
     """The environment of the game's MetalFX kit (<kits>/<appid>/metalfx.json, written by the panel: VK_LAYER_VELA_mtlfx and
-    its FSR 4), or {}: no kit, or the kit is off. Only VELA_*, FSR4_VK_* and DISABLE_VELA_* names are taken."""
+    its FSR 4), or {}: no kit, or the kit is off. Only VELA_* and FSR4_VK_* names are taken."""
     if not appid:
         return {}
     try:
