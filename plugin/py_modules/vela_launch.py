@@ -720,7 +720,21 @@ def main(argv=None):
     except Exception:
         pass
     planned = None
-    if not os.environ.get(DONE):
+    # MetalFX (a macOS game through Machlator): its layer's variables; the player's own values win. A Windows kit the game
+    # may still have from a Windows install (OptiScaler, launch.json) is left out: nothing of it applies to a macOS build.
+    mfx = {}
+    try:
+        mfx = metalfx_env(app_id(os.environ, KITS))
+        if mfx:
+            for k, v in mfx.items():
+                os.environ.setdefault(k, v)
+            # Vela's NPU frame generation stays out of a Machlator process: the runtime has a frame generation (and frame
+            # pacer) of its own, and VK_LAYER_VELA_npufg in standby crashed on its pacer thread (Control, 2026-12-16)
+            os.environ.setdefault("DISABLE_VELA_NPUFG", "1")
+            log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
+    except Exception as e:  # never in the way of the game
+        log(f"MetalFX kit left out: {e}", app_id(os.environ))
+    if not os.environ.get(DONE) and not mfx:
         try:
             planned = plan(args, dict(os.environ))
         except Exception as e:  # never in the way of the game: it starts without Vela
@@ -734,15 +748,6 @@ def main(argv=None):
             os.execvpe(cmd[0], cmd, env)
         except (OSError, ValueError) as e:
             log(f"overlay launch failed: {e}", app_id(os.environ))
-    # MetalFX (a macOS game through Machlator): its layer's variables; the player's own values win
-    try:
-        mfx = metalfx_env(app_id(os.environ, KITS))
-        if mfx:
-            for k, v in mfx.items():
-                os.environ.setdefault(k, v)
-            log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
-    except Exception as e:  # never in the way of the game
-        log(f"MetalFX kit left out: {e}", app_id(os.environ))
     base_env = dict(os.environ)
     gdir = _standby_game_dir(args, base_env, kits=KITS)
     extra = inject_npufg_standby(base_env, args=args, game_dir=gdir, kits=KITS)
