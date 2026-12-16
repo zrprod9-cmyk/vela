@@ -60,7 +60,7 @@
 #include "ffx_upscale.h"
 
 #define VML_EXPORT extern "C" __attribute__((visibility("default")))
-#define VML_BUILD 5
+#define VML_BUILD 6
 
 namespace {
 
@@ -374,10 +374,16 @@ struct DeviceData {
 std::mutex g_dev_mtx;
 std::unordered_map<void*, std::shared_ptr<DeviceData>> g_devices;
 
+// A command buffer another layer allocated below the loader (Vela's VK_LAYER_VELA_npufg records its frame generation in
+// its own) carries no loader dispatch pointer: its key is not a device's. Then the one device there is is meant (a
+// game has one; with several the first created stands in, rather than a crash).
+DeviceData* g_first_device = nullptr;
+
 DeviceData* device_of(void* k) {
     std::lock_guard<std::mutex> l(g_dev_mtx);
     auto it = g_devices.find(k);
-    return it == g_devices.end() ? nullptr : it->second.get();
+    if (it != g_devices.end()) return it->second.get();
+    return g_first_device;
 }
 
 // ------------------------------------------------------------------------------------------- per-thread capture
@@ -1274,6 +1280,8 @@ VKAPI_ATTR void VKAPI_CALL vml_DestroyDevice(VkDevice device, const VkAllocation
         auto it = g_devices.find(key(device));
         if (it != g_devices.end()) d = it->second;
         if (it != g_devices.end()) g_devices.erase(it);
+        if (d && g_first_device == d.get())
+            g_first_device = g_devices.empty() ? nullptr : g_devices.begin()->second.get();
     }
     if (!d) return;
     {
@@ -1500,6 +1508,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vml_CreateDevice(VkPhysicalDevice phys, const VkD
     {
         std::lock_guard<std::mutex> l(g_dev_mtx);
         g_devices[key(*out)] = d;
+        if (!g_first_device) g_first_device = d.get();
     }
     logf("layer build %d: device created%s", VML_BUILD,
          prepared ? " with the FSR 4 provider's requirements" : " (no FSR 4: Machlator's FSR 3.1)");

@@ -728,9 +728,6 @@ def main(argv=None):
         if mfx:
             for k, v in mfx.items():
                 os.environ.setdefault(k, v)
-            # Vela's NPU frame generation stays out of a Machlator process: the runtime has a frame generation (and frame
-            # pacer) of its own, and VK_LAYER_VELA_npufg in standby crashed on its pacer thread (Control, 2026-12-16)
-            os.environ.setdefault("DISABLE_VELA_NPUFG", "1")
             log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
     except Exception as e:  # never in the way of the game
         log(f"MetalFX kit left out: {e}", app_id(os.environ))
