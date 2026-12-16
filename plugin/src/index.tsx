@@ -1654,13 +1654,26 @@ function Content() {
       }
     }
 
-    const srTabOn = !!(ready && gs && (supported ? model !== "off" : (nx && nx.sr !== "off") || srNeedsRestart));
+    // MetalFX (a macOS game through Machlator): the upscaler is the MetalFX card's (FSR 4 in place of Machlator's FSR 3.1)
+    const mf = ready && gs?.metalfx?.mac ? gs.metalfx : null;
+    const mfOn = !!mf && mf.mode !== "off";
+    if (mf) {
+      const name = mf.mode === "fsr4fast" ? "FSR 4 Fast" : "FSR 4";
+      const live = gs?.running ? mf.state : null;
+      if (!mfOn) { srPillText = t("ui.pill.srOff"); srPillTone = "muted"; }
+      else if (live === "fsr4") { srPillText = `${name} · ${mf.npu ? "NPU" : "GPU"}`; srPillTone = "green"; }
+      else if (live === "fsr3" || live === "no_device") { srPillText = "FSR 3.1"; srPillTone = "amber"; }
+      else if (live === "off" || mf.off_now) { srPillText = t("ui.pill.srOff"); srPillTone = "muted"; }
+      else if (gs?.running) { srPillText = `${name} · ${t("ui.pill.srWait")}`; srPillTone = "blue"; }
+      else { srPillText = name; srPillTone = "green"; }
+    }
+    const srTabOn = !!(ready && gs && (mf ? mfOn : supported ? model !== "off" : (nx && nx.sr !== "off") || srNeedsRestart));
     const fgTabOn = !!(ready && gs && nx && (nx.fg || fgNeedsRestart));
 
     let headerDot = DOT_MUTED;
     let headerStatus = t("ui.status.ready");
     if (ready && gs) {
-      const anyActive = (supported && model !== "off") || !!(nx && (nx.sr !== "off" || nx.fg));
+      const anyActive = mfOn || (supported && model !== "off") || !!(nx && (nx.sr !== "off" || nx.fg));
       if (needRestart) {
         headerDot = DOT_AMBER;
         headerStatus = t("ui.status.restart");
@@ -1782,26 +1795,20 @@ function Content() {
     return (
       <Focusable style={{ display: "flex", flexDirection: "column", gap: 8 }} flow-children="column">
         <div style={{ ...CARD, display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{t("metalfx.title")}</span>
-            {pill && <StatusPill text={pill.text} tone={pill.tone} />}
-          </div>
+          <span style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{t("metalfx.title")}</span>
+          {pill && <div style={{ display: "flex" }}><StatusPill text={pill.text} tone={pill.tone} /></div>}
           <div style={SMALL}>{t("metalfx.desc")}</div>
           {live === "fsr4" && m.sizes && <div style={SMALL}>{m.sizes}</div>}
           {(live === "fsr3" || live === "no_device") && m.detail && <div style={{ ...SMALL, color: "#fbbf24" }}>{m.detail}</div>}
           {!m.available && <div style={{ ...SMALL, color: "#fbbf24" }}>{t("metalfx.missing")}</div>}
         </div>
-        {chunkPairs(tiles).map((pair, idx) => (
-          <Focusable key={idx} style={{ display: "flex", gap: 6 }} flow-children="row">
-            {pair.map((x) => (
-              <VelaBtn key={x.id} variant="tile" active={m.mode === x.id} busy={busy}
-                disabled={busy || (x.id !== "off" && !m.available)} onClick={() => pickMetalFx(x.id)}
-                style={{ padding: "8px 10px" }}>
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: "#fff", ...ELLIPSIS }}>{x.name}</div>
-                <div style={{ fontSize: 11, color: m.mode === x.id ? "#e0f2fe" : "#94a3b8", marginTop: 2, ...ELLIPSIS }}>{x.tag}</div>
-              </VelaBtn>
-            ))}
-          </Focusable>
+        {tiles.map((x) => (
+          <VelaBtn key={x.id} variant="tile" active={m.mode === x.id} busy={busy}
+            disabled={busy || (x.id !== "off" && !m.available)} onClick={() => pickMetalFx(x.id)}
+            style={{ padding: "8px 10px", textAlign: "left" }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#fff" }}>{x.name}</div>
+            <div style={{ fontSize: 11, color: m.mode === x.id ? "#e0f2fe" : "#94a3b8", marginTop: 2, whiteSpace: "normal", lineHeight: 1.3 }}>{x.tag}</div>
+          </VelaBtn>
         ))}
         <div style={HINT_LINE}>{gs?.running ? t("metalfx.hint.running") : t("metalfx.hint.idle")}</div>
       </Focusable>
