@@ -35,6 +35,11 @@ NPU_ASSETS = [
     "assets/npu/libVkLayer_VELA_npufg.so", "assets/npu/VkLayer_VELA_npufg.json",
 ]
 NPU_LIBS = {p for p in NPU_ASSETS if p.endswith(".so")}
+# MetalFX: FSR 4 for macOS games through Machlator (py_modules/metalfx.py): the layer (mtlfx-layer/build.sh), Vela's
+# provider for aarch64 Linux and its FSR 4.1.1 pack (provider/build/linux_build_prv.sh). Optional: without them the panel
+# says the build has no MetalFX layer.
+MTLFX_ASSETS = ["assets/mtlfx/libVkLayer_VELA_mtlfx.so", "assets/mtlfx/VkLayer_VELA_mtlfx.json",
+                "assets/mtlfx/amd_fidelityfx_upscaler_vk.so", "assets/mtlfx/fsr411.tar.xz"]
 NPU_LIB = NPU_ASSETS[0]
 
 
@@ -64,6 +69,9 @@ def main(argv=None):
         if not os.path.isfile(os.path.join(HERE, asset)) and not (args.no_npu and asset in NPU_LIBS):
             raise SystemExit(f"{asset} is missing: build the Vela NPU layer (npu-layer/build.sh), copy it to "
                              f"assets/npu/, or pass --no-npu for a test build without it")
+    missing_mtlfx = [a for a in MTLFX_ASSETS if not os.path.isfile(os.path.join(HERE, a))]
+    if missing_mtlfx:
+        print(f"note: without MetalFX ({', '.join(missing_mtlfx)} missing: mtlfx-layer/build.sh, provider/build/linux_build_prv.sh)")
     for top in ("py_modules", "assets"):
         for root, dirs, files in os.walk(os.path.join(HERE, top)):
             dirs[:] = [d for d in dirs if d != "__pycache__"

@@ -60,7 +60,7 @@
 #include "ffx_upscale.h"
 
 #define VML_EXPORT extern "C" __attribute__((visibility("default")))
-#define VML_BUILD 6
+#define VML_BUILD 7
 
 namespace {
 
@@ -312,6 +312,10 @@ struct Retired {
     Temp t;
     uint64_t at = 0;
 };
+struct RetiredCtx {  // an FSR 4 context of an earlier output size, destroyed once its frames are done
+    ffxContext ctx = nullptr;
+    uint64_t at = 0;
+};
 constexpr uint32_t kSetRing = 192;  // conversion descriptor sets: up to 4 a frame, far more frames than are in flight
 
 struct DeviceData {
@@ -357,6 +361,7 @@ struct DeviceData {
     std::string last_problem;
     Temp temp[4];  // colour, depth, motion, output
     std::vector<Retired> retired;
+    std::vector<RetiredCtx> retired_ctx;
     // the conversion pass (vela_mtlfx_convert.comp)
     bool conv_ready = false, conv_failed = false;
     VkSampler sampler = VK_NULL_HANDLE;
@@ -479,6 +484,13 @@ void sweep_retired(DeviceData* d) {
         return true;
     });
     d->retired.erase(it, d->retired.end());
+    auto ic = std::remove_if(d->retired_ctx.begin(), d->retired_ctx.end(), [&](RetiredCtx& r) {
+        if (d->dispatches < r.at + 24) return false;
+        Inside in;
+        g_prov.destroy(&r.ctx, nullptr);
+        return true;
+    });
+    d->retired_ctx.erase(ic, d->retired_ctx.end());
 }
 
 bool make_temp(DeviceData* d, Temp& t, VkFormat f, uint32_t w, uint32_t h) {
@@ -624,9 +636,9 @@ bool ensure_context(DeviceData* d, uint32_t ow, uint32_t oh) {
         d->ctx_failed = true;
         return false;
     }
-    if (d->ctx) {
-        d->DeviceWaitIdle(d->device);  // a new output size: rare (a resolution change)
-        g_prov.destroy(&d->ctx, nullptr);
+    if (d->ctx) {  // a new output size: the old context goes once its frames are done (no vkDeviceWaitIdle here: other
+                   // threads of the game may be submitting)
+        d->retired_ctx.push_back({d->ctx, d->dispatches});
         d->ctx = nullptr;
     }
     const VkPhysicalDevice app_phys = app_physical_device(d->inst.get(), d->phys);
@@ -1287,11 +1299,12 @@ VKAPI_ATTR void VKAPI_CALL vml_DestroyDevice(VkDevice device, const VkAllocation
     {
         Inside in;
         std::lock_guard<std::mutex> l(d->ctx_mtx);
-        if (d->ctx) {
-            d->DeviceWaitIdle(device);
-            g_prov.destroy(&d->ctx, nullptr);
+        if (d->ctx || !d->retired_ctx.empty()) {
+            d->DeviceWaitIdle(device);  // (vkDestroyDevice: the game is done with the device)
+            if (d->ctx) g_prov.destroy(&d->ctx, nullptr);
+            for (RetiredCtx& r : d->retired_ctx) g_prov.destroy(&r.ctx, nullptr);
         }
-        if (!d->ctx && (d->conv_ready || !d->retired.empty())) d->DeviceWaitIdle(device);
+        if (d->conv_ready || !d->retired.empty()) d->DeviceWaitIdle(device);
         for (Temp& t : d->temp) destroy_temp(d.get(), t);
         for (Retired& r : d->retired) destroy_temp(d.get(), r.t);
         {

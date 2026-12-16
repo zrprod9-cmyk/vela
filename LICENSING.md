@@ -7,10 +7,10 @@ and is licensed under GPL-3.0. It is published as patches (since 0.10.0 on OptiS
 the full licence text is in `fork/LICENSE`. The shipped `OptiScaler.dll` (md5 `d1010f862b5617bb3a9b406840044168`) is built
 from these patches.
 
-## The plugin, the RE4 interceptor and the NPU layer: GPL-3.0-only
+## The plugin, the RE4 interceptor, the NPU layer and the MetalFX layer: GPL-3.0-only
 
-The plugin (`plugin/`: Python backend, TypeScript panel), the Resident Evil 4 interceptor (`interceptor/`) and the NPU
-Vulkan layer (`npu-layer/`) are licensed under GPL-3.0-only. `plugin/LICENSE`, the zip's `upscale/LICENSE` and
+The plugin (`plugin/`: Python backend, TypeScript panel), the Resident Evil 4 interceptor (`interceptor/`), the NPU
+Vulkan layer (`npu-layer/`) and the MetalFX Vulkan layer (`mtlfx-layer/`) are licensed under GPL-3.0-only. `plugin/LICENSE`, the zip's `upscale/LICENSE` and
 `upscale/assets/licenses/Vela-plugin-GPL-3.0.txt` carry the GPL-3.0 text; `package.json` and `plugin.json` say
 `GPL-3.0-only`. The plugin started from the Decky plugin template (BSD-3-Clause, Steam Deck Homebrew); that notice is
 kept in `assets/licenses/decky-plugin-template-BSD-3-Clause.txt`.
