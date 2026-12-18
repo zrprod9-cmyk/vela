@@ -1,0 +1,7 @@
+{
+  global:
+    vml_vkGetInstanceProcAddr;
+    vml_vkGetDeviceProcAddr;
+  local:
+    *;
+};

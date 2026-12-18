@@ -1,0 +1,21 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_VELA_mtlfx",
+    "type": "GLOBAL",
+    "library_path": "./libVkLayer_VELA_mtlfx.so",
+    "api_version": "1.3.275",
+    "implementation_version": "1",
+    "description": "Vela MetalFX: AMD FSR 4 in place of the FSR 3.1 that Machlator runs for a macOS game's MetalFX temporal scaler",
+    "functions": {
+      "vkGetInstanceProcAddr": "vml_vkGetInstanceProcAddr",
+      "vkGetDeviceProcAddr": "vml_vkGetDeviceProcAddr"
+    },
+    "enable_environment": {
+      "VELA_MTLFX": "1"
+    },
+    "disable_environment": {
+      "DISABLE_VELA_MTLFX": "1"
+    }
+  }
+}

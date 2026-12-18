@@ -31,6 +31,7 @@ import launchopts  # noqa: E402
 import latency  # noqa: E402
 import learn  # noqa: E402
 import live  # noqa: E402
+import metalfx  # noqa: E402
 import nofg  # noqa: E402
 import npu  # noqa: E402
 import npu_extra  # noqa: E402
@@ -136,6 +137,12 @@ class Plugin:
             self.npu_extra.ensure_live()
         except (OSError, ValueError) as e:
             decky.logger.error(f"npu_extra: layer manifests: {e}")
+        # MetalFX: FSR 4 for macOS games through Machlator (VK_LAYER_VELA_mtlfx, py_modules/metalfx.py)
+        self.mfx = metalfx.MetalFX(os.path.join(ASSETS, "mtlfx"), home, settings, self.s3.kits_dir, log=decky.logger.info)
+        try:
+            self.mfx.sync_manifest()
+        except (OSError, ValueError) as e:
+            decky.logger.error(f"metalfx: layer manifest: {e}")
         # NOFG (owner 2026-11-15): frame generation is out of Vela (the lp0 layer, anyfsr4.py, moved to _removed). Once, for a game
         # an older build left with the layer: its live file back, the layer manifest moved aside; Steam's launch options back when the
         # panel shows the game (launch_pending -> launch_fix). Its upscaler settings (Vela's kit, the NPU layer) stay.
@@ -306,7 +313,7 @@ class Plugin:
     def _uninstall_sync(self):
         s3 = getattr(self, "s3", None)
         kits = s3.kits_uninstall() if s3 else []
-        gone = [n for n in ("npu", "npu_extra") if getattr(self, n, None) is not None and getattr(self, n).manifest_out()]
+        gone = [n for n in ("npu", "npu_extra", "mfx") if getattr(self, n, None) is not None and getattr(self, n).manifest_out()]
         copy = []
         for appid in list(getattr(getattr(self, "up", None), "cfg", {}).get("sgsr3", [])) if s3 else []:
             try:
@@ -555,6 +562,7 @@ class Plugin:
                "latency": lat, "suggest": suggest(scan, s3, ag), "npu_extra": nx_st,
                "power_state": pwr,
                "launch_warnings": launch_warnings,
+               "metalfx": self._metalfx_state(appid, appid in running, started),
                # PANELWHY: how long this run has been going (None: not running / unknown); the panel's waiting card uses it
                "run_secs": max(0, int(time.time() - started)) if started else None}
         self._cur_running = running
@@ -601,6 +609,27 @@ class Plugin:
             except Exception:
                 out["npu_has_update"] = False
         return out
+
+    # ---- MetalFX: macOS games through Machlator (py_modules/metalfx.py) ----
+
+    def _metalfx_state(self, appid, running, started):
+        mfx = getattr(self, "mfx", None)
+        if mfx is None:
+            return None
+        try:
+            return mfx.status(appid, running=running, run_since=started)
+        except Exception:  # never in the way of the panel
+            decky.logger.exception("metalfx: status")
+            return None
+
+    def _metalfx_set(self, appid, mode):
+        # VELA_NPU=1 always: VK_LAYER_VELA_npu runs the network on the NPU when the NPU part is installed; without it (no
+        # manifest, no daemon) the provider runs it on the GPU
+        running, _ = gameutil.proc_snapshot()
+        return self.mfx.set_mode(appid, mode, running=appid in running, npu=True)
+
+    async def metalfx_set(self, appid, mode):
+        return await self._run(self._metalfx_set, str(appid), str(mode))
 
     # ---- UI settings (language, NPU power mode, global pause: py_modules/ui_settings.py) ----
 

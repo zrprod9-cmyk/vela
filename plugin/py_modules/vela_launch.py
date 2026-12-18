@@ -374,6 +374,24 @@ def plan(args, env, kits=None, run=subprocess.run):
     return [*argv, *args, *extra], out
 
 
+# ---- MetalFX: macOS games through Machlator (metalfx.py) -------------------------------------------------------------
+
+def metalfx_env(appid, kits=None):
+    """The environment of the game's MetalFX kit (<kits>/<appid>/metalfx.json, written by the panel: VK_LAYER_VELA_mtlfx and
+    its FSR 4), or {}: no kit, or the kit is off. Only VELA_* and FSR4_VK_* names are taken."""
+    if not appid:
+        return {}
+    try:
+        with open(os.path.join(kits or KITS, appid, "metalfx.json"), encoding="utf-8") as f:
+            kit = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(kit, dict) or not kit.get("on") or not isinstance(kit.get("env"), dict):
+        return {}
+    return {str(k): str(v) for k, v in kit["env"].items()
+            if re.match(r"^(VELA_[A-Z0-9_]+|FSR4_VK_[A-Z0-9_]+)$", str(k))}
+
+
 # ---- CRASHREP: the game's stderr, kept per run ------------------------------------------------------------------------
 
 def stderr_dir(env, kits=None):
@@ -702,7 +720,18 @@ def main(argv=None):
     except Exception:
         pass
     planned = None
-    if not os.environ.get(DONE):
+    # MetalFX (a macOS game through Machlator): its layer's variables; the player's own values win. A Windows kit the game
+    # may still have from a Windows install (OptiScaler, launch.json) is left out: nothing of it applies to a macOS build.
+    mfx = {}
+    try:
+        mfx = metalfx_env(app_id(os.environ, KITS))
+        if mfx:
+            for k, v in mfx.items():
+                os.environ.setdefault(k, v)
+            log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
+    except Exception as e:  # never in the way of the game
+        log(f"MetalFX kit left out: {e}", app_id(os.environ))
+    if not os.environ.get(DONE) and not mfx:
         try:
             planned = plan(args, dict(os.environ))
         except Exception as e:  # never in the way of the game: it starts without Vela

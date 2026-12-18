@@ -507,5 +507,16 @@
   "npu_extra.fg.offTag": "No extra frames",
   "npu_extra.fg.balancedTag": "Auto · 2×/3×",
   "npu_extra.fg.sharpestTag": "Ultra · Max",
-  "npu_extra.fg.streamTag": "2× · 0 ms"
+  "npu_extra.fg.streamTag": "2× · 0 ms",
+  "metalfx.title": "MetalFX → FSR 4 (macOS game)",
+  "metalfx.desc": "This game runs through Machlator. Vela replaces the FSR 3.1 that Machlator runs for the game's MetalFX upscaler with AMD FSR 4, on the NPU when the NPU part is installed. Turn MetalFX on in the game's graphics settings.",
+  "metalfx.tag.off": "Machlator's FSR 3.1",
+  "metalfx.pill.npu": "FSR 4 · NPU",
+  "metalfx.pill.gpu": "FSR 4 · GPU",
+  "metalfx.pill.off": "FSR 3.1 (off)",
+  "metalfx.pill.fsr3": "FSR 3.1",
+  "metalfx.pill.waiting": "Waiting for MetalFX",
+  "metalfx.missing": "This Vela build has no MetalFX layer.",
+  "metalfx.hint.running": "Off applies right away; FSR 4 / FSR 4 Fast apply at the game's next start.",
+  "metalfx.hint.idle": "Applies at the game's next start."
 }

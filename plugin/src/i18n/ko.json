@@ -507,5 +507,16 @@
   "npu_extra.fg.offTag": "생성 끄기",
   "npu_extra.fg.balancedTag": "자동 · 2×/3×",
   "npu_extra.fg.sharpestTag": "울트라 · 최대",
-  "npu_extra.fg.streamTag": "2× · 0 ms"
+  "npu_extra.fg.streamTag": "2× · 0 ms",
+  "metalfx.title": "MetalFX → FSR 4 (macOS 게임)",
+  "metalfx.desc": "이 게임은 Machlator로 실행됩니다. Vela는 Machlator가 게임의 MetalFX 업스케일러에 쓰는 FSR 3.1을 AMD FSR 4로 바꿉니다(NPU 구성 요소가 설치되어 있으면 NPU에서 실행). 게임의 그래픽 설정에서 MetalFX를 켜세요.",
+  "metalfx.tag.off": "Machlator의 FSR 3.1",
+  "metalfx.pill.npu": "FSR 4 · NPU",
+  "metalfx.pill.gpu": "FSR 4 · GPU",
+  "metalfx.pill.off": "FSR 3.1 (꺼짐)",
+  "metalfx.pill.fsr3": "FSR 3.1",
+  "metalfx.pill.waiting": "MetalFX 대기 중",
+  "metalfx.missing": "이 Vela 빌드에는 MetalFX 레이어가 없습니다.",
+  "metalfx.hint.running": "끄기는 즉시 적용되고, FSR 4 / FSR 4 Fast는 다음 게임 실행 때 적용됩니다.",
+  "metalfx.hint.idle": "다음 게임 실행 때 적용됩니다."
 }

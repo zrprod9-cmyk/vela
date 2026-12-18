@@ -14,3 +14,8 @@ assets/anyfsr4/*.so
 assets/anyfsr4/pack/
 # PL10: AMD fg10 library + data (NPK2 plugin_fg10_md5.txt), put in the zip by pack.py
 assets/anyfsr4/fg10/
+
+# MetalFX (macOS games through Machlator): the layer (mtlfx-layer/build.sh), Vela's provider for aarch64 Linux and its
+# FSR 4.1.1 pack (provider/build/linux_build_prv.sh)
+assets/mtlfx/*.so
+assets/mtlfx/*.tar.xz

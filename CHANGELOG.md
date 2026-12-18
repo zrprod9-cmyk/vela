@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **FSR 4 for macOS games (MetalFX):**
+  - Games that run through Machlator (armadaOS's "Machlator (macOS arm64)" compatibility tool) get a **MetalFX → FSR 4** card in the panel: Vela replaces the FSR 3.1 that Machlator runs for the game's MetalFX upscaler with **FSR 4 / FSR 4 Fast**, on the NPU. Turn MetalFX on in the game's graphics settings.
+  - Works together with **NPU Frame Generation** (tested: *Control*, 960x540 → 1080p, about 40 → 80 FPS with FG 2x on the AYN Odin 3).
+  - Nothing in Machlator or the game folder changes; Off switches back to Machlator's FSR 3.1 while playing. New `mtlfx-layer/` (`VK_LAYER_VELA_mtlfx`) and `provider/build/linux_build_prv.sh` (the provider for aarch64 Linux).
+
 ## 0.30.0 (2026-12-17)
 
 - **Major Frame Generation quality upgrade (30 to 60 FPS):**

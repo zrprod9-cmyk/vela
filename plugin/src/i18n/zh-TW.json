@@ -507,5 +507,16 @@
   "npu_extra.fg.offTag": "不產生影格",
   "npu_extra.fg.balancedTag": "自動 · 2×/3×",
   "npu_extra.fg.sharpestTag": "極致 · 最高",
-  "npu_extra.fg.streamTag": "2× · 0 ms"
+  "npu_extra.fg.streamTag": "2× · 0 ms",
+  "metalfx.title": "MetalFX → FSR 4（macOS 遊戲）",
+  "metalfx.desc": "此遊戲透過 Machlator 執行。Vela 會把 Machlator 為遊戲 MetalFX 超解析度使用的 FSR 3.1 換成 AMD FSR 4（安裝了 NPU 元件時在 NPU 上執行）。請在遊戲的圖形設定中開啟 MetalFX。",
+  "metalfx.tag.off": "Machlator 的 FSR 3.1",
+  "metalfx.pill.npu": "FSR 4 · NPU",
+  "metalfx.pill.gpu": "FSR 4 · GPU",
+  "metalfx.pill.off": "FSR 3.1（已關閉）",
+  "metalfx.pill.fsr3": "FSR 3.1",
+  "metalfx.pill.waiting": "等待 MetalFX",
+  "metalfx.missing": "此 Vela 版本沒有 MetalFX 層。",
+  "metalfx.hint.running": "關閉立即生效；FSR 4 / FSR 4 Fast 在下次啟動遊戲時生效。",
+  "metalfx.hint.idle": "下次啟動遊戲時生效。"
 }

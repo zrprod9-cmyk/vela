@@ -1,0 +1,16 @@
+// Vela MetalFX layer: the conversions around FSR 4 (GPL-3.0-only).
+//   mode 0: copy  (the game's colour / motion in a format or size FSR 4 does not take -> RGBA16F / RG16F of the render size)
+//   mode 1: depth (the game's standard depth -> 1 - d in R32F: the inverted depth FSR 4 takes, as Machlator's FSR 3.1 flips it)
+//   mode 2: copy  (FSR 4's RGBA16F output -> the game's output texture, any storage format)
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1) uniform writeonly image2D dst;  // unformatted store (shaderStorageImageWriteWithoutFormat)
+layout(push_constant) uniform P { uint mode; uint w; uint h; uint pad; } p;
+void main() {
+    uvec2 g = gl_GlobalInvocationID.xy;
+    if (g.x >= p.w || g.y >= p.h) return;
+    vec4 v = texelFetch(src, ivec2(g), 0);
+    if (p.mode == 1u) v = vec4(1.0 - v.r, 0.0, 0.0, 1.0);
+    imageStore(dst, ivec2(g), v);
+}

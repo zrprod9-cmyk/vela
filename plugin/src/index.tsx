@@ -172,6 +172,13 @@ type GameState = {
   paused_all?: boolean;
   npu_has_update?: boolean;
   os_warning?: OsWarning | null;
+  metalfx?: MetalFxState | null;
+};
+// MetalFX: a macOS game through Machlator (py_modules/metalfx.py, VK_LAYER_VELA_mtlfx)
+type MetalFxMode = "off" | "fsr4" | "fsr4fast";
+type MetalFxState = {
+  mac: boolean; available: boolean; mode: MetalFxMode; off_now: boolean;
+  state: "waiting" | "fsr4" | "fsr3" | "off" | "no_device" | null; detail: string | null; npu: boolean | null; sizes: string | null;
 };
 type Pending = { key: string; appid: string; why: string[] };
 type ReportPanel = { configured: boolean; rate_left: number; auto_prompt: boolean; pending: Pending | null };
@@ -253,6 +260,7 @@ const api = {
   npuMigrateUser: wrap<[password: string], NpuUpdateStartRes>("npu_migrate_user"),
   checkNpuUpdate: wrap<[ttl?: number], { has_update?: boolean }>("check_npu_update"),
   uninstallNpuUser: wrap<[], NpuUninstallRes>("uninstall_npu_user"),
+  metalfxSet: wrap<[appid: string, mode: MetalFxMode], MetalFxState>("metalfx_set"),
 };
 
 // one-time fixes of a game set up by an older Vela, once per game while the plugin is loaded
@@ -1238,6 +1246,10 @@ function Content() {
     if (typeof r.launch_options === "string" && r.launch_options !== launch) await setLaunch(r.launch_options);
     await setOverride(r.resolution);
   }, queued);
+  const pickMetalFx = (mode: MetalFxMode) => run(async () => {
+    if (!game) return;
+    await api.metalfxSet(game.appid, mode);
+  });
   const pickFastGrid = (grid: number) => run(async () => {
     if (!game) return;
     await api.setFastGrid(game.appid, grid);
@@ -1642,13 +1654,26 @@ function Content() {
       }
     }
 
-    const srTabOn = !!(ready && gs && (supported ? model !== "off" : (nx && nx.sr !== "off") || srNeedsRestart));
+    // MetalFX (a macOS game through Machlator): the upscaler is the MetalFX card's (FSR 4 in place of Machlator's FSR 3.1)
+    const mf = ready && gs?.metalfx?.mac ? gs.metalfx : null;
+    const mfOn = !!mf && mf.mode !== "off";
+    if (mf) {
+      const name = mf.mode === "fsr4fast" ? "FSR 4 Fast" : "FSR 4";
+      const live = gs?.running ? mf.state : null;
+      if (!mfOn) { srPillText = t("ui.pill.srOff"); srPillTone = "muted"; }
+      else if (live === "fsr4") { srPillText = `${name} · ${mf.npu ? "NPU" : "GPU"}`; srPillTone = "green"; }
+      else if (live === "fsr3" || live === "no_device") { srPillText = "FSR 3.1"; srPillTone = "amber"; }
+      else if (live === "off" || mf.off_now) { srPillText = t("ui.pill.srOff"); srPillTone = "muted"; }
+      else if (gs?.running) { srPillText = `${name} · ${t("ui.pill.srWait")}`; srPillTone = "blue"; }
+      else { srPillText = name; srPillTone = "green"; }
+    }
+    const srTabOn = !!(ready && gs && (mf ? mfOn : supported ? model !== "off" : (nx && nx.sr !== "off") || srNeedsRestart));
     const fgTabOn = !!(ready && gs && nx && (nx.fg || fgNeedsRestart));
 
     let headerDot = DOT_MUTED;
     let headerStatus = t("ui.status.ready");
     if (ready && gs) {
-      const anyActive = (supported && model !== "off") || !!(nx && (nx.sr !== "off" || nx.fg));
+      const anyActive = mfOn || (supported && model !== "off") || !!(nx && (nx.sr !== "off" || nx.fg));
       if (needRestart) {
         headerDot = DOT_AMBER;
         headerStatus = t("ui.status.restart");
@@ -1754,6 +1779,42 @@ function Content() {
   };
 
   // ---- Tab 1: Upscale ----
+  // MetalFX: a macOS game (Machlator): FSR 4 in place of Machlator's FSR 3.1 for the game's MetalFX upscaler
+  const renderMetalFx = (m: MetalFxState): ReactNode => {
+    const tiles: { id: MetalFxMode; name: string; tag: string }[] = [
+      { id: "off", name: t("off_title"), tag: t("metalfx.tag.off") },
+      { id: "fsr4", name: "FSR 4", tag: t("model.note.fsr4") },
+      { id: "fsr4fast", name: "FSR 4 Fast", tag: t("model.note.fsr4fast") },
+    ];
+    const live = gs?.running ? m.state : null;
+    const pill: { text: string; tone: PillTone } | null = !gs?.running || m.mode === "off" ? null
+      : live === "fsr4" ? { text: m.npu ? t("metalfx.pill.npu") : t("metalfx.pill.gpu"), tone: "green" }
+      : live === "off" || m.off_now ? { text: t("metalfx.pill.off"), tone: "muted" }
+      : live === "fsr3" || live === "no_device" ? { text: t("metalfx.pill.fsr3"), tone: "amber" }
+      : { text: t("metalfx.pill.waiting"), tone: "blue" };
+    return (
+      <Focusable style={{ display: "flex", flexDirection: "column", gap: 8 }} flow-children="column">
+        <div style={{ ...CARD, display: "flex", flexDirection: "column", gap: 6 }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{t("metalfx.title")}</span>
+          {pill && <div style={{ display: "flex" }}><StatusPill text={pill.text} tone={pill.tone} /></div>}
+          <div style={SMALL}>{t("metalfx.desc")}</div>
+          {live === "fsr4" && m.sizes && <div style={SMALL}>{m.sizes}</div>}
+          {(live === "fsr3" || live === "no_device") && m.detail && <div style={{ ...SMALL, color: "#fbbf24" }}>{m.detail}</div>}
+          {!m.available && <div style={{ ...SMALL, color: "#fbbf24" }}>{t("metalfx.missing")}</div>}
+        </div>
+        {tiles.map((x) => (
+          <VelaBtn key={x.id} variant="tile" active={m.mode === x.id} busy={busy}
+            disabled={busy || (x.id !== "off" && !m.available)} onClick={() => pickMetalFx(x.id)}
+            style={{ padding: "8px 10px", textAlign: "left" }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#fff" }}>{x.name}</div>
+            <div style={{ fontSize: 11, color: m.mode === x.id ? "#e0f2fe" : "#94a3b8", marginTop: 2, whiteSpace: "normal", lineHeight: 1.3 }}>{x.tag}</div>
+          </VelaBtn>
+        ))}
+        <div style={HINT_LINE}>{gs?.running ? t("metalfx.hint.running") : t("metalfx.hint.idle")}</div>
+      </Focusable>
+    );
+  };
+
   const renderUpscaleTab = (): ReactNode => {
     if (!game) {
       return <div style={{ ...CARD, textAlign: "center", fontSize: 12, color: "#94a3b8", padding: "14px 12px" }}>{t("ui.upscale.noGame")}</div>;
@@ -1761,6 +1822,7 @@ function Content() {
     if (!ready || !gs) {
       return <div style={{ ...CARD, fontSize: 12, color: "#94a3b8" }}>{err ?? t("t.loading")}</div>;
     }
+    if (gs.metalfx?.mac) return renderMetalFx(gs.metalfx);
     const dispW = srTel?.outW || srTel?.inW || (typeof window !== "undefined" ? window.screen?.width : 0) || 1920;
     const dispH = srTel?.outH || srTel?.inH || (typeof window !== "undefined" ? window.screen?.height : 0) || 1080;
     const is1440 = dispH >= 1350;
