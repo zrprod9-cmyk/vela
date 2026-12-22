@@ -137,6 +137,14 @@ assert len(ini.splitlines()) == len(template.splitlines()), "keys replaced in pl
 assert sgsr3.ini_set("[A]\r\nx=1\r\n[B]\r\n", "B", "y", "2") == "[A]\r\nx=1\r\n[B]\r\ny=2\r\n"
 assert sgsr3.ini_set("[A]\nx=1\n", "C", "y", "2") == "[A]\nx=1\n\n[C]\ny=2\n"
 
+# SILENT HILL f needs the graphics root signature restored for both Steam and shortcut launches.
+assert sgsr3.ini_get(ini, "Hotfix", "RestoreGraphicSignature") == "auto"
+profiles.link_shortcut("4000000001", "SHf-Win64-Shipping.exe")
+for appid in ("2947440", "4000000001"):
+    shf_ini = sgsr3.make_ini(template, {"appid": appid})
+    assert sgsr3.ini_get(shf_ini, "Hotfix", "RestoreGraphicSignature") == "true", appid
+profiles.link_shortcut("4000000001", None)
+
 # the menu is hidden; FG, low latency and the limit off by default
 assert sgsr3.ini_get(ini, "Menu", "ShortcutKey") == "-1" and sgsr3.ini_get(ini, "Menu", "DisableSplash") == "true"
 assert sgsr3.ini_get(ini, "FrameGen", "Enabled") == "false" and sgsr3.ini_get(ini, "fakenvapi", "ForceReflex") == "1"

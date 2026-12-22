@@ -129,6 +129,9 @@ PROFILES = {
         ("Spoofing", "Dxgi"): "false",
         ("Inputs", "Fsr2Pattern"): "true",
     }},
+    # SILENT HILL f (UE5, DX12): the first downsample draw after FSR 4 loses bindings without
+    # the game's graphics root signature, causing full-screen brightness flicker.
+    "2947440": {"name": "SILENT HILL f", "ini": {("Hotfix", "RestoreGraphicSignature"): "true"}},
 }
 
 
@@ -152,6 +155,7 @@ EXES = {
     "sottr.exe": "750920",
     "rdr2.exe": "1174180",
     "playrdr2.exe": "1174180",
+    "shf-win64-shipping.exe": "2947440",
 }
 _SHORTCUTS = {}  # shortcut appid -> the Steam appid whose profile it uses (set by every scan of the shortcut)
 
