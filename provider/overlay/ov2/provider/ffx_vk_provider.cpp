@@ -1128,6 +1128,9 @@ static ffxReturnCode_t dispatchImpl(
                          rw, rh, gow, goh, c.mv_scale[0], c.mv_scale[1], c.jitter[0], c.jitter[1],
                          c.reset != 0, exact_delayed, d.motionVectors.state, d.depth.state);
         core->record(static_cast<VkCommandBuffer>(d.commandList),color,depth,motion,exposure,output,c,reactive_img);
+        if (provider->first_dispatch && core->uses_fresh_external_views())
+            provider_message(*provider, FFX_API_MESSAGE_TYPE_WARNING,
+                             "Vela FSR 4: fresh external views (provider, frame events)");
         for(const auto& line : fv::take_lines())   // "Vela NPU: ..." lines of the full network
             provider_message(*provider,FFX_API_MESSAGE_TYPE_WARNING,line);
         provider->pending_color_reset=false;

@@ -1,5 +1,43 @@
 # Vela's OptiScaler fork (GPL-3.0)
 
+## FSR 4 external image views
+
+If a game shows full-screen coloured blocks after a scene change, try
+`VELA_FSR4_FRESH_VIEWS=1 %command%` in its Steam launch options. Restart the game
+after changing the option. This requires both the OptiScaler fork with the
+`Fsr4FrameViews.h` patch and the matching 4.1.1 [Vulkan provider](../provider/).
+Check the log for `fresh external views (bridge` and `fresh external views (provider`.
+Remove the option to restore the default cache.
+
+A game may replace an image with one that has the same handle and format but
+different backing memory. This option creates new views of borrowed images
+per dispatch and retires them with the frame's GPU event. It adds view creation
+and descriptor updates. The model, history and NPU scheduling are unchanged.
+
+For diagnostics, also set `VELA_FSR4_VIEW_TRACE=1`. On the colour preparation
+path, `Vela view trace` counts how often the old key would hit and how often
+the new sampled image descriptor differs from the first one for that key.
+Only counts and the descriptor size are logged. Descriptor bytes are
+driver-specific, so a difference alone cannot establish what was displayed.
+
+### Headless check
+
+On a 64-bit Linux host with Vulkan 1.3 and `VK_EXT_descriptor_buffer`, set
+`OPTI` to the OptiScaler checkout with the `base-b` patches applied. From the
+Vela repository root, run
+
+```sh
+c++ -std=c++20 -O2 -I"$OPTI/OptiScaler/upscalers/sgsr3" \
+    fork/base-b/tests/fsr4_frame_views.cpp -lvulkan -o /tmp/fsr4_frame_views
+/tmp/fsr4_frame_views
+```
+
+The test alternates two memory offsets and compares the helper's views with
+new reference views. It also tries to reuse a busy slot before submitting its
+event. Expect `fresh_mismatch=0` and `busy_rejected=4`. The simulated cache's
+mismatch count depends on handle reuse. Use `VK_DRIVER_FILES` to select a
+particular ICD. Validation layers can make handles unique.
+
 ## Vela 0.10.0: new base (`base-b/`)
 
 Since Vela 0.10.0 the fork is built on current upstream [optiscaler/OptiScaler](https://github.com/optiscaler/OptiScaler) commit
