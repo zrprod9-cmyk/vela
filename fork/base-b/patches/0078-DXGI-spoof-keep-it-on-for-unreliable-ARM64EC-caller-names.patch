@@ -1,0 +1,65 @@
+From a5aa18330f8056553adee140900270491d847268 Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Mon, 21 Dec 2026 18:46:47 -0800
+Subject: [PATCH] DXGI spoof: keep it on for unreliable ARM64EC caller names
+
+base-b 0000 skipped the graphics-runtime caller list on ARM64EC via
+OptiCallerIdUnreliable(), because an emulated x64 caller reaches ARM64EC
+exports through an entry thunk and names like dxgi.dll / d3d12core.dll
+are not trustworthy there. Patch 0072 replaced that with the
+stack-walking ShouldSkipSpoofingForCaller(), which dropped the guard.
+On Armada's ARM64EC Wine + FEX stack the walk still reports dxgi.dll
+for a game's DXGI adapter queries (the x64 entry thunk of the hybrid
+dxgi), so Spoofing.Dxgi silently did nothing: Unreal saw the real Adreno
+adapter and hid DLSS, and Vela's FSR 4 Fast never received an input.
+
+Restore the ARM64EC guard in ShouldSkipSpoofingForCaller() for the
+graphics-runtime names, keeping the caller-based UnityPlayer skip
+unchanged. Verified on device (Odin 3, armadaOS, Subnautica 2 1962700):
+GetDesc1 goes from Adreno 0x5143 to RTX 4090 0x10DE/0x2684, UE logs
+"NVIDIA NGX DLSS supported DLSS-SR=1", and DLSS input creates Vela
+FSR 4 Fast contexts on the NPU (1129x636 -> 1920x1080).
+---
+ OptiScaler/spoofing/Dxgi_Spoofing.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/OptiScaler/spoofing/Dxgi_Spoofing.cpp b/OptiScaler/spoofing/Dxgi_Spoofing.cpp
+index 4d3d638..0c959a3 100644
+--- a/OptiScaler/spoofing/Dxgi_Spoofing.cpp
++++ b/OptiScaler/spoofing/Dxgi_Spoofing.cpp
+@@ -37,6 +37,15 @@
+ // Where the attribution cannot be trusted, prefer spoofing over silently doing
+ // nothing: the skip list is an optimisation to avoid confusing the graphics
+ // runtime, not a correctness requirement.
++static constexpr bool OptiCallerIdUnreliable()
++{
++#if defined(_M_ARM64EC) || defined(__arm64ec__)
++    return true;
++#else
++    return false;
++#endif
++}
++
+ static std::string ModuleBaseNameFromAddress(void* addr, HMODULE* outMod = nullptr)
+ {
+     if (addr == nullptr)
+@@ -102,6 +111,16 @@ static bool ShouldSkipSpoofingForCaller(const std::string& caller)
+     if (lower == "vulkan-1.dll" || lower == "amdvlk64.dll" || lower == "dxgi.dll" || lower == "d3d12.dll" ||
+         lower == "d3d12core.dll")
+     {
++        // On ARM64EC an emulated x64 caller reaches the hybrid graphics DLLs through x64 entry thunks,
++        // and the stack walk still reports that frame as dxgi.dll (or d3d12core.dll) for game calls.
++        // Trusting that name here suppressed DXGI spoofing for every adapter query: the game saw the
++        // real Adreno adapter and hid DLSS. Keep spoofing when caller attribution is unreliable.
++        if (OptiCallerIdUnreliable())
++        {
++            LOG_TRACE("caller name unreliable on ARM64EC, not skipping spoof: {}", caller);
++            return false;
++        }
++
+         LOG_TRACE("caller is a graphics runtime: {}", caller);
+         return true;
+     }
+-- 
+2.56.1
+

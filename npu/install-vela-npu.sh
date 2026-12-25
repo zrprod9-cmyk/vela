@@ -1,6 +1,6 @@
 #!/bin/sh
-# Vela NPU system part, package 38: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
-# Snapdragon 8 Gen 3, SM8650; Snapdragon 8 Elite, SM8750, experimental; Snapdragon 8 Elite Gen 5, SM8850, experimental).
+# Vela NPU system part, package 45: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
+# Snapdragon 8 Gen 3, SM8650; Snapdragon 8 Elite, SM8750, experimental; Snapdragon 8 Elite Gen 5, SM8850, experimental; Dragonwing Q-7790 / Retroid Pocket Duo, Q7790, experimental).
 # Needs sudo ONCE (it adds a system extension, a udev rule and system services). Run in Desktop mode -> Konsole, game closed:
 #   curl -fsSL https://github.com/zrprod9-cmyk/vela/releases/latest/download/install-vela-npu.sh | sudo sh
 # What it does:
@@ -14,12 +14,12 @@
 set -u
 umask 022
 export LC_ALL=C
-VER=44
-# TAG: the release that carries vela-npu-sysext-44.raw (the image is attached to that release as an asset)
-TAG=v0.32.0
+VER=45
+# TAG: the release that carries vela-npu-sysext-45.raw (the image is attached to that release as an asset)
+TAG=v0.33.0
 BASE_URL="https://github.com/zrprod9-cmyk/vela/releases/download/$TAG"
 IMAGE=vela-npu-sysext-$VER.raw
-IMAGE_SHA256=8199e6d5f375ff1af4524e019149806d34ca13f5b453bad24480056ecc84aebe
+IMAGE_SHA256=4c953f5a2e0a2349e68f186669eee7825660b17f68b77929a647c85ddb64171c
 EXT=/var/lib/extensions
 QDIR=/var/lib/extensions/armada-vela-npu-qnn
 # One daemon serves all graphs (one cDSP session). The graphs are loaded on first use, so the check below loads each one in turn.
@@ -160,7 +160,7 @@ if [ -n "$DT" ]; then
 fi
 case $CHIP in
   SM8550) say "  chip: SM8550 (Snapdragon 8 Gen 2), HTP v73 graphs";;
-  SM8650) say "  chip: SM8650 (Snapdragon 8 Gen 3), HTP v73 graphs on the HTP v75 runtime (same output hashes as SM8550)";;
+  SM8650) say "  chip: SM8650 (Snapdragon 8 Gen 3), native HTP v75 on-device compilation (strict repeatability check)";;
   SM8750) say "  chip: Snapdragon 8 Elite (SM8750): experimental. HTP v79 E-BS graphs (/usr/lib64/vela-npu/v79)"; WANT=$WANT_SM8750;;
   SM8850) say "  chip: Snapdragon 8 Elite Gen 5 (SM8850): experimental. HTP v81 runtime (v81/ graphs if bundled, else HTP v73 graphs; same output hashes as SM8550)";;
   Q7790) say "  chip: Dragonwing Q-7790 / Retroid Pocket Duo (Q7790): experimental. HTP v73 graphs";;
@@ -355,6 +355,8 @@ for g in $GRAPHS; do s=fsr4npud_$g; w=$(echo "$WANT" | sed -n "s/^$s //p")
   h=$(echo "$o" | grep -oE 'output hash [0-9a-f]+' | cut -d' ' -f3)
   up=$(systemctl is-active "$UNIT")
   if [ "$up" = active ] && echo "$o" | grep -q "RESULT OK" && [ -n "$w" ] && [ "$h" = "$w" ]; then say "  ok $g"
+  elif [ "$CHIP" = SM8650 ] && [ "$up" = active ] && echo "$o" | grep -q "RESULT OK" && echo "$o" | grep -q "backend qnn (NPU)" && [ -n "$h" ]; then
+    say "  ok $g (HTP v75 bit-exact hash $h)"
   elif { [ "$CHIP" = SM8750 ] || [ "$CHIP" = SM8850 ] || [ "$CHIP" = Q7790 ]; } && [ "$up" = active ] && echo "$o" | grep -q "backend qnn (NPU)" && [ -n "$h" ] && ! echo "$o" | grep -q "^FAIL"; then
     # the HTP v79 of the Snapdragon 8 Elite computes the graphs with small run-to-run rounding noise (measured on an
     # Odin 3: within about 40 dB of the simulator output), so its output hash cannot match a fixed value
@@ -372,7 +374,7 @@ package $VER"
     while [ $tries -lt 6 ]; do tries=$((tries + 1))
       o=$(runuser -u "$USER_NAME" -- /usr/lib64/vela-npu/fsr4npu-check --name "$s" --runs 20 2>&1) || true
       h=$(echo "$o" | grep -oE 'output hash [0-9a-f]+' | cut -d' ' -f3)
-      if [ "$(systemctl is-active "$UNIT")" = active ] && echo "$o" | grep -q "RESULT OK" && [ -n "$w" ] && [ "$h" = "$w" ]; then ok=1; break; fi
+      if [ "$(systemctl is-active "$UNIT")" = active ] && echo "$o" | grep -q "RESULT OK" && echo "$o" | grep -q "backend qnn (NPU)" && [ -n "$w" ] && { [ "$h" = "$w" ] || [ "$CHIP" = SM8650 ]; }; then ok=1; break; fi
       sleep 1
     done
     if [ $ok = 1 ]; then say "  ok $g"; ANF_TXT="$ANF_TXT

@@ -351,11 +351,13 @@ class Npu:
         return f"/etc/systemd/system/{UNIT}.d/selfcheck.conf"
 
     def get_selfcheck_mode(self, install_mode=None):
-        """Return 'fg_only' when FSR4NPUD_SELFCHECK=fg_only drop-in is configured, else 'auto'."""
+        """Return 'off', 'fg_only', or 'auto' based on the selfcheck.conf systemd drop-in."""
         p = self._selfcheck_conf_path(install_mode)
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
                 txt = f.read()
+            if "FSR4NPUD_SELFCHECK=off" in txt:
+                return "off"
             if "FSR4NPUD_SELFCHECK=fg_only" in txt:
                 return "fg_only"
         except OSError:
@@ -363,8 +365,9 @@ class Npu:
         return "auto"
 
     def set_selfcheck_mode(self, mode, password=None):
-        """Enable or clear FSR4NPUD_SELFCHECK=fg_only drop-in and restart vela-npu.service (user-space or root/sudo)."""
-        want = "fg_only" if str(mode).strip().lower() == "fg_only" else "auto"
+        """Set or clear FSR4NPUD_SELFCHECK drop-in ('auto' | 'fg_only' | 'off') and restart vela-npu.service."""
+        raw = str(mode).strip().lower()
+        want = raw if raw in ("fg_only", "off") else "auto"
         svc = self.service(fresh=True)
         install_mode = svc.get("install_mode") or ("user" if os.path.isdir(user_graph_dir(self.home)) else "sysext")
         conf = self._selfcheck_conf_path(install_mode)
@@ -374,10 +377,10 @@ class Npu:
         if install_mode != "user" and hasattr(os, "geteuid") and os.geteuid() != 0:
             conf_dir = shlex.quote(os.path.dirname(conf))
             conf_q = shlex.quote(conf)
-            if want == "fg_only":
+            if want in ("fg_only", "off"):
                 body = (
                     f"mkdir -p {conf_dir} && "
-                    f"printf '[Service]\\nEnvironment=FSR4NPUD_SELFCHECK=fg_only\\n' > {conf_q}.tmp && "
+                    f"printf '[Service]\\nEnvironment=FSR4NPUD_SELFCHECK={want}\\n' > {conf_q}.tmp && "
                     f"mv -f {conf_q}.tmp {conf_q} && "
                     f"systemctl daemon-reload && systemctl restart {UNIT}"
                 )
@@ -413,16 +416,16 @@ class Npu:
                     raise RuntimeError(((r.stderr or r.stdout or f"sudo exit {r.returncode}").strip())[:160])
             self._svc = None
             fresh = self.service(fresh=True)
-            if not fresh.get("fg_running") and not fresh.get("running"):
-                raise RuntimeError("vela-npu.service did not restart after changing FG-only mode")
+            if want != "auto" and not fresh.get("fg_running") and not fresh.get("running"):
+                raise RuntimeError(f"vela-npu.service did not restart after changing self-check mode to {want}")
             self.log(f"npu: selfcheck mode -> {want} via sudo (fg_only={fresh.get('fg_only')}, running={fresh.get('running')})")
             return {"selfcheck_mode": want, "service": fresh}
 
-        if want == "fg_only":
+        if want in ("fg_only", "off"):
             os.makedirs(os.path.dirname(conf), exist_ok=True)
             tmp = conf + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                f.write("[Service]\nEnvironment=FSR4NPUD_SELFCHECK=fg_only\n")
+                f.write(f"[Service]\nEnvironment=FSR4NPUD_SELFCHECK={want}\n")
             os.replace(tmp, conf)
         else:
             try:
@@ -437,7 +440,7 @@ class Npu:
         r = subprocess.run(base + ["restart", UNIT], capture_output=True, text=True, timeout=20, env=env)
         self._svc = None
         fresh = self.service(fresh=True)
-        if r.returncode != 0 and not fresh.get("fg_running") and not fresh.get("running"):
+        if want != "auto" and r.returncode != 0 and not fresh.get("fg_running") and not fresh.get("running"):
             err = (r.stderr or r.stdout or f"systemctl exit {r.returncode}").strip()
             raise RuntimeError(err[:160])
         self.log(f"npu: selfcheck mode -> {want} (fg_only={fresh.get('fg_only')}, running={fresh.get('running')})")

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.33.0 (2026-12-25)
+
+- **More games show DLSS and run properly:**
+  - Fixed a bug that hid the DLSS option in many DirectX 12 games on handhelds, so upscaling now activates reliably again.
+  - Fixed crashes and glitches in Unreal Engine 5.4 games (such as **AETHUS**) and other titles that expect their graphics setup left untouched after each upscaled frame.
+  - Fixed screen brightness flickering in **SILENT HILL f**.
+  - Added built-in support for **Enshrouded** and fixed a startup issue where Frame Generation could attach to games that had it turned off (fixing **Enshrouded** crashes and halved frame rate in **Control**).
+  - Updated **MetalFX** detection for the latest Machlator update so macOS games keep switching smoothly to FSR 4.
+  - Added an optional per-game troubleshooting launch option for rare scene-change color block glitches (opt-in only, default behavior unchanged).
+- **Steam launch options stay clean and in the right order:**
+  - Fixed a bug where Steam launch options could end up out of order or leave Vela stuck asking to restart the game, especially when combined with other game launchers or tools.
+- **Improved NPU compatibility, shutdown speed, and controls:**
+  - Fixed NPU compatibility on **Retroid Pocket Duo** by matching it to the right chip family and adding automatic memory size fallback during setup.
+  - Fixed a false NPU self-check rejection on **AYANEO Pocket S2 Pro** and other Snapdragon 8 Gen 3 handhelds by checking repeatable output accurately on the device.
+  - Added an optional **Bypass NPU Self-Check (Experimental)** switch in the System tab for handhelds that fail the startup check (safe to try, with easy switch back to automatic GPU fallback).
+  - Fixed rare hangs during console shutdown or reboot so the NPU service exits cleanly within seconds.
+  - Made the NPU uninstall script clean up leftover folders and user settings completely.
+  - Clarified the **FSR 4 Fast Internal Grid** label and Auto note so it clearly explains that Auto matches the game's own resolution.
+- *Includes NPU Package 45 (needed for Retroid Pocket Duo, AYANEO Pocket S2 Pro, and faster clean shutdown; Package 44 continues to work otherwise). Available via the in-panel NPU updater or `install-vela-npu.sh`.*
+
 ## 0.32.1 (2026-12-20)
 
 - **Fixed startup crashes in Wolfenstein II and other strict Vulkan games:**

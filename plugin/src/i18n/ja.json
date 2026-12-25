@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "ゲーム再起動",
   "npu_extra.sr.temporal": "チラつき軽減 (Temporal)",
   "npu_extra.sr.temporalDesc": "時間軸安定化 · リアルタイム",
-  "fastgrid.label": "FSR 4 Fast 解像度",
+  "fastgrid.label": "FSR 4 Fast 内部グリッド",
   "fastgrid.auto": "自動",
-  "fastgrid.autoNote": "標準 · 1080p",
+  "fastgrid.autoNote": "自動 · ゲームに合わせる",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "高精細 · 0.75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "OLED のちらつき防止のため、100 Hz 未満または実 50 FPS 未満では CRT ローリングスキャンを一時停止します。",
   "npu_extra.acOverride.label": "オフラインで許可 (アンチチート例外)",
   "npu_extra.acOverride.desc": "アンチチート無効のシングルプレイ専用です。オンラインでは使用しないでください。",
-  "npu_extra.acOverride.warn": "アンチチート ({ac}) を検出しました。オフラインで無効化した場合のみ有効にしてください。オンライン使用は BAN の恐れがあります。"
+  "npu_extra.acOverride.warn": "アンチチート ({ac}) を検出しました。オフラインで無効化した場合のみ有効にしてください。オンライン使用は BAN の恐れがあります。",
+  "sys.selfcheckBypass": "NPU 自己診断をスキップ (実験的)",
+  "sys.selfcheckBypassDesc": "起動時の診断に失敗しても NPU を有効にします。問題があればオフにして GPU に戻せます。",
+  "sys.npuSelfcheckBypassNote": "NPU の自己診断をスキップしています。表示の乱れや不安定さがある場合はオフにして GPU フォールバックに戻してください。"
 }

@@ -1,0 +1,275 @@
+From f35052a4fdf423bfeb64695695668f863a075d5f Mon Sep 17 00:00:00 2001
+From: Kevin Hester <kevinh@geeksville.com>
+Date: Mon, 21 Dec 2026 19:52:30 -0800
+Subject: [PATCH] VK hand-back: drop the 0-parameter dummy root signature
+
+The VK providers HandHeapsBack() bound a 0-parameter dummy root signature on the compute and graphics bindings after the provider, so that vkd3d-proton sees the game's next SetGraphicsRootSignature / SetComputeRootSignature as a change. But neither the graphics root signature nor (apart from a depth flip in Fsr4VkBridge) the compute one was ever changed by the provider, and nothing puts the game's signature back: a game that does not re-set its own state after Evaluate (the NGX contract) was left with the 0-parameter signature, and its next root-parameter set failed vkd3d-proton's assert(index < root_signature->parameter_count) (AETHUS, UE 5.4, first FSR 4 VK frame).
+
+vkd3d-proton already invalidates the pipeline and both bindings' root parameters at BeginVkCommandBufferInterop, and the dummy SetDescriptorHeaps of the hand-back re-invalidates them with the game's own root signatures and makes the game's next SetDescriptorHeaps a change that re-binds its descriptor heap/buffer. The dummy root signature is not needed for that; drop it with the helper and members it was the only user of.
+---
+ OptiScaler/upscalers/sgsr3/AnfVkBridge.h      | 14 +-------
+ OptiScaler/upscalers/sgsr3/Dx12Unwrap.h       | 35 -------------------
+ OptiScaler/upscalers/sgsr3/Fsr4VkBridge.h     | 26 ++++++--------
+ OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.cpp   | 13 ++-----
+ OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.h     |  1 -
+ .../upscalers/sgsr3/SGSR3Student_Vk.cpp       | 13 ++-----
+ OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.h  |  1 -
+ 7 files changed, 15 insertions(+), 88 deletions(-)
+
+diff --git a/OptiScaler/upscalers/sgsr3/AnfVkBridge.h b/OptiScaler/upscalers/sgsr3/AnfVkBridge.h
+index 90a9131..bcd8670 100644
+--- a/OptiScaler/upscalers/sgsr3/AnfVkBridge.h
++++ b/OptiScaler/upscalers/sgsr3/AnfVkBridge.h
+@@ -281,11 +281,6 @@ class AnfVkBridge
+                 h->Release();
+                 h = nullptr;
+             }
+-        if (_dummyRs)
+-        {
+-            _dummyRs->Release();
+-            _dummyRs = nullptr;
+-        }
+         if (_interop)
+         {
+             _interop->Release();
+@@ -733,20 +728,14 @@ class AnfVkBridge
+             if (FAILED(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&_dummyHeap[i]))))
+                 return Fail("descriptor heaps");
+         }
+-        _dummyRs = VelaDx12::CreateDummyRootSignature(device);
+         return true;
+     }
+-    // vkd3d-proton binds the game's descriptor heaps + root signature again only when both change (Fsr4VkBridge::HandHeapsBack)
++    // descriptor heaps only, no dummy root signature (see Fsr4VkBridge::HandHeapsBack): this provider runs only Vulkan work
+     void HandHeapsBack(ID3D12GraphicsCommandList* cl)
+     {
+         ID3D12DescriptorHeap* h[2] = { _dummyHeap[0], _dummyHeap[1] };
+         if (h[0] && h[1])
+             cl->SetDescriptorHeaps(2, h);
+-        if (_dummyRs)
+-        {
+-            cl->SetComputeRootSignature(_dummyRs);
+-            cl->SetGraphicsRootSignature(_dummyRs);
+-        }
+     }
+ 
+     // ---- NPU markers (the layer's vkCmdUpdateBuffer route)
+@@ -1245,7 +1234,6 @@ class AnfVkBridge
+     VkPhysicalDevice _physical = VK_NULL_HANDLE;
+     ID3D12Resource* _flush[2] = { nullptr, nullptr };
+     ID3D12DescriptorHeap* _dummyHeap[2] = { nullptr, nullptr };
+-    ID3D12RootSignature* _dummyRs = nullptr;
+     uint32_t _rw = 0, _rh = 0, _dw = 0, _dh = 0, _cw = 0, _ch = 0;
+     bool _depthInverted = true, _lowResMv = true, _hdr = false, _ready = false, _cleared = false, _dedicatedDx11on12 = false;
+     std::string _family;
+diff --git a/OptiScaler/upscalers/sgsr3/Dx12Unwrap.h b/OptiScaler/upscalers/sgsr3/Dx12Unwrap.h
+index fc69f3e..aeb87ed 100644
+--- a/OptiScaler/upscalers/sgsr3/Dx12Unwrap.h
++++ b/OptiScaler/upscalers/sgsr3/Dx12Unwrap.h
+@@ -82,39 +82,4 @@ struct UnwrappedDx12
+     explicit operator bool() const noexcept { return ptr != nullptr; }
+ };
+ 
+-// Creates a 0-parameter empty dummy root signature used inside HandHeapsBack(cl) to force
+-// vkd3d-proton to dirty cached root signature / vkCmdPushDataEXT state after Vulkan interop
+-// (critical for VK_EXT_descriptor_heap forward-compatibility on VKD3D-Proton 3.2+ / Turnip).
+-inline ID3D12RootSignature* CreateDummyRootSignature(ID3D12Device* device) noexcept
+-{
+-    if (!device)
+-        return nullptr;
+-
+-    D3D12_ROOT_SIGNATURE_DESC desc {};
+-    desc.NumParameters = 0;
+-    desc.pParameters = nullptr;
+-    desc.NumStaticSamplers = 0;
+-    desc.pStaticSamplers = nullptr;
+-    desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+-
+-    ID3DBlob* blob = nullptr;
+-    ID3DBlob* err = nullptr;
+-    if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)))
+-    {
+-        if (err)
+-            err->Release();
+-        if (blob)
+-            blob->Release();
+-        return nullptr;
+-    }
+-    if (err)
+-        err->Release();
+-
+-    ID3D12RootSignature* rs = nullptr;
+-    const HRESULT hr =
+-        device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs));
+-    blob->Release();
+-    return SUCCEEDED(hr) ? rs : nullptr;
+-}
+-
+ } // namespace VelaDx12
+diff --git a/OptiScaler/upscalers/sgsr3/Fsr4VkBridge.h b/OptiScaler/upscalers/sgsr3/Fsr4VkBridge.h
+index 8e8938e..7bc9963 100644
+--- a/OptiScaler/upscalers/sgsr3/Fsr4VkBridge.h
++++ b/OptiScaler/upscalers/sgsr3/Fsr4VkBridge.h
+@@ -195,11 +195,6 @@ class Fsr4VkBridge : public Fsr4VkCore
+                 h->Release();
+                 h = nullptr;
+             }
+-        if (_dummyRs)
+-        {
+-            _dummyRs->Release();
+-            _dummyRs = nullptr;
+-        }
+         if (_flip)
+         {
+             _flip->Release();
+@@ -273,16 +268,21 @@ class Fsr4VkBridge : public Fsr4VkCore
+                 return false;
+             }
+         }
+-        _dummyRs = VelaDx12::CreateDummyRootSignature(device);
+         return true;
+     }
+ 
+     // Vela 0.8.13 (the RE4 hang of, here in the fork): the provider binds its own descriptor buffers inside
+     // the interop, vkd3d-proton's EndVkCommandBufferInterop does nothing, and vkd3d-proton binds heaps again only when a
+     // SetDescriptorHeaps names another heap than the one it last bound -- a game that re-sets its own (same) heaps after
+-    // the upscaler kept drawing with the provider's descriptors. Two dummy heaps + a 0-param dummy root signature set
+-    // here force vkd3d-proton to dirty both descriptor heaps AND root-signature / vkCmdPushDataEXT state (essential
+-    // under VK_EXT_descriptor_heap on VKD3D-Proton 3.2+). VELA_FSR4_NOREBIND=1: negative control.
++    // the upscaler kept drawing with the provider's descriptors. Two dummy heaps set here make the game's next
++    // SetDescriptorHeaps a change, so vkd3d-proton binds the game's heaps again (the NGX contract: the game restores its
++    // state after Evaluate).
++    // No dummy root signature: vkd3d-proton already invalidates the pipeline and both bindings' root parameters at
++    // BeginVkCommandBufferInterop, and the dummy SetDescriptorHeaps below re-invalidates them with the game's own root
++    // signatures. The provider leaves those signatures in place (only a depth flip runs DI_Dx12 on the compute binding,
++    // which the game's next SetComputeRootSignature replaces); a 0-parameter dummy left bound would instead fail the next
++    // root parameter set with assert(index < root_signature->parameter_count) in a game that does not re-set its own
++    // signature (AETHUS, UE 5.4). VELA_FSR4_NOREBIND=1: negative control.
+     void HandHeapsBack(ID3D12GraphicsCommandList* cl)
+     {
+         static const bool off = []
+@@ -299,13 +299,8 @@ class Fsr4VkBridge : public Fsr4VkCore
+         }
+         ID3D12DescriptorHeap* h[2] = { _dummyHeap[0], _dummyHeap[1] };
+         cl->SetDescriptorHeaps(2, h);
+-        if (_dummyRs)
+-        {
+-            cl->SetComputeRootSignature(_dummyRs);
+-            cl->SetGraphicsRootSignature(_dummyRs);
+-        }
+         if (!_heapLogged)
+-            LOG_INFO("Vela FSR 4 VK: descriptor heaps + root signature handed back to vkd3d-proton after the provider");
++            LOG_INFO("Vela FSR 4 VK: descriptor heaps handed back to vkd3d-proton after the provider");
+         _heapLogged = true;
+     }
+ 
+@@ -440,6 +435,5 @@ class Fsr4VkBridge : public Fsr4VkCore
+     bool _copyLogged = false;
+     D3D12_RESOURCE_STATES _flipState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+     ID3D12DescriptorHeap* _dummyHeap[2] = { nullptr, nullptr };
+-    ID3D12RootSignature* _dummyRs = nullptr;
+     bool _dedicatedDx11on12 = false;
+ };
+diff --git a/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.cpp b/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.cpp
+index f041573..e745858 100644
+--- a/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.cpp
++++ b/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.cpp
+@@ -298,7 +298,6 @@ bool SGSR3FastVk::Init(ID3D12Device* device, uint32_t rw, uint32_t rh, uint32_t
+             if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&_dummyHeap[i]))))
+                 _dummyHeap[i] = nullptr;
+         }
+-        _dummyRs = VelaDx12::CreateDummyRootSignature(dev);
+     }
+     D3D12_RANGE noRead { 0, 0 };
+     if (FAILED(_ubo->Map(0, &noRead, (void**) &_uboMapped)))
+@@ -737,11 +736,8 @@ void SGSR3FastVk::HandHeapsBack(ID3D12GraphicsCommandList* cl)
+         ID3D12DescriptorHeap* h[2] = { _dummyHeap[0], _dummyHeap[1] };
+         cl->SetDescriptorHeaps(2, h);
+     }
+-    if (_dummyRs != nullptr)
+-    {
+-        cl->SetComputeRootSignature(_dummyRs);
+-        cl->SetGraphicsRootSignature(_dummyRs);
+-    }
++    // no dummy root signature: this provider runs only Vulkan work, and vkd3d-proton invalidates its root parameters at
++    // BeginVkCommandBufferInterop and on the dummy-heap change (see Fsr4VkBridge::HandHeapsBack)
+ }
+ 
+ bool SGSR3FastVk::LastTiming(double out[2])
+@@ -826,11 +822,6 @@ void SGSR3FastVk::Release()
+             h->Release();
+             h = nullptr;
+         }
+-    if (_dummyRs)
+-    {
+-        _dummyRs->Release();
+-        _dummyRs = nullptr;
+-    }
+     if (_interop)
+         _interop->Release();
+     _interop = nullptr;
+diff --git a/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.h b/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.h
+index 5b34a56..2f97642 100644
+--- a/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.h
++++ b/OptiScaler/upscalers/sgsr3/SGSR3Fast_Vk.h
+@@ -133,7 +133,6 @@ class SGSR3FastVk
+     uint64_t _uboOffset = 0;
+     ID3D12Resource* _flush[2] = {};
+     ID3D12DescriptorHeap* _dummyHeap[2] = {};
+-    ID3D12RootSignature* _dummyRs = nullptr;
+ 
+     VkSampler _point = VK_NULL_HANDLE, _linear = VK_NULL_HANDLE;
+     VkDescriptorPool _pool = VK_NULL_HANDLE;
+diff --git a/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.cpp b/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.cpp
+index 30c6f3a..1dd5d6f 100644
+--- a/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.cpp
++++ b/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.cpp
+@@ -529,7 +529,6 @@ bool SGSR3StudentVk::Init(ID3D12Device* device, uint32_t rw, uint32_t rh, uint32
+             if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&_dummyHeap[i]))))
+                 _dummyHeap[i] = nullptr;
+         }
+-        _dummyRs = VelaDx12::CreateDummyRootSignature(dev);
+     }
+     D3D12_RANGE noRead { 0, 0 };
+     if (FAILED(_ubo->Map(0, &noRead, (void**) &_uboMapped)))
+@@ -1286,11 +1285,8 @@ void SGSR3StudentVk::HandHeapsBack(ID3D12GraphicsCommandList* cl)
+         ID3D12DescriptorHeap* h[2] = { _dummyHeap[0], _dummyHeap[1] };
+         cl->SetDescriptorHeaps(2, h);
+     }
+-    if (_dummyRs != nullptr)
+-    {
+-        cl->SetComputeRootSignature(_dummyRs);
+-        cl->SetGraphicsRootSignature(_dummyRs);
+-    }
++    // no dummy root signature: this provider runs only Vulkan work, and vkd3d-proton invalidates its root parameters at
++    // BeginVkCommandBufferInterop and on the dummy-heap change (see Fsr4VkBridge::HandHeapsBack)
+ }
+ 
+ bool SGSR3StudentVk::LastTiming(double out[4])
+@@ -1360,11 +1356,6 @@ void SGSR3StudentVk::Release()
+             h->Release();
+             h = nullptr;
+         }
+-    if (_dummyRs)
+-    {
+-        _dummyRs->Release();
+-        _dummyRs = nullptr;
+-    }
+     if (_interop)
+         _interop->Release();
+     _ubo = nullptr;
+diff --git a/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.h b/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.h
+index b6e7c4a..1fe49c7 100644
+--- a/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.h
++++ b/OptiScaler/upscalers/sgsr3/SGSR3Student_Vk.h
+@@ -213,7 +213,6 @@ class SGSR3StudentVk
+     uint64_t _uboOffset = 0;
+     ID3D12Resource* _flush[2] = {};  // two tiny buffers: a copy between them flushes vkd3d-proton's barrier batch
+     ID3D12DescriptorHeap* _dummyHeap[2] = {};
+-    ID3D12RootSignature* _dummyRs = nullptr;
+     void HandHeapsBack(ID3D12GraphicsCommandList* cl);
+ 
+     VkSampler _point = VK_NULL_HANDLE, _linear = VK_NULL_HANDLE;
+-- 
+2.56.1
+

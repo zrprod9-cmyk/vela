@@ -1,16 +1,16 @@
 #!/bin/sh
-# Builds the Vela NPU system part, package 44: the systemd system extension vela-npu-sysext-44.raw.
-# Changes vs package 43:
-#   - Added 4 zero-spill high-res CuNNy SR models (1440x900->2880x1800 and 1920x1080->2560x1440, 4x24 & 8x32).
-#   - Added experimental Dragonwing Q-7790 / Retroid Pocket Duo (soc_id=732, HTP v73) support.
-#   - Kept fg.wpack unchanged.
+# Builds the Vela NPU system part, package 45: the systemd system extension vela-npu-sysext-45.raw.
+# Changes vs package 44:
+#   - Retroid Pocket Duo / Dragonwing Q-7790 (soc_id=732): map to CQ7790S/SM7750 (soc_id=733, HTP v73) instead of SM8550, plus automatic VTCM fallback (8 -> 4 -> 2 MB) during on-device compilation.
+#   - AYANEO Pocket S2 Pro / SM8650 (HTP v75): strict 3x bit-exact repeatability self-check for native v75 builds instead of false v73 hash mismatch, with low4 fallback if needed.
+#   - Fast clean shutdown: 4s SIGALRM failsafe around cDSP teardown and TimeoutStopSec=5 / shutdown.target ordering.
 # Changes vs package 38:
 #   - Universal VWP2 packs (packs/*.wpack) + on-device HTP Prepare compilation (vela-npu-compile + libQnnHtpPrepare.so)
 #     into persistent /var/cache/vela-npu across all 4 HTP targets (v73/low4/v79/v81), shrinking the extension >4x.
 # Reproducible: fixed SOURCE_DATE_EPOCH, all-root, no xattrs, 1 thread (two builds give the same sha256).
 set -e
 umask 022
-VER=44
+VER=45
 EPOCH=1761955200   # 2025-11-01 00:00 UTC
 SYSLIB=/usr/lib64/vela-npu
 dnf -y -q install squashfs-tools patchelf binutils >/dev/null 2>&1 || true

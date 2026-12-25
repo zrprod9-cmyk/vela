@@ -786,222 +786,269 @@ int main(int argc, char** argv) {
     detectedArch = detectHtpArch(qnn, logger);
   }
 
-  QnnHtpContext_CustomConfig_t htpCtxCfg{};
-  htpCtxCfg.option = QNN_HTP_CONTEXT_CONFIG_OPTION_PREPARE_ONLY;
-  htpCtxCfg.isPrepareOnly = true;
-
-  QnnContext_Config_t ctxCfg{};
-  ctxCfg.option = QNN_CONTEXT_CONFIG_OPTION_CUSTOM;
-  ctxCfg.customConfig = &htpCtxCfg;
-  const void* ctxCfgList[] = {&ctxCfg, nullptr};
-
-  Qnn_ContextHandle_t context = nullptr;
-  err = qnn.contextCreate(backend, device, prepareOnly ? ctxCfgList : nullptr, &context);
-  if (err != QNN_SUCCESS) {
-    std::fprintf(stderr, "FAIL: contextCreate err=%" PRIu64 "\n", static_cast<uint64_t>(err));
-    return 1;
+  std::vector<uint32_t> vtcmCandidates = {vtcmMb};
+  if (vtcmOverride <= 0) {
+    for (uint32_t fb : {4u, 2u}) {
+      if (fb < vtcmMb) vtcmCandidates.push_back(fb);
+    }
   }
-
-  QnnHtpGraph_CustomConfig_t gOptCfg{};
-  gOptCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_OPTIMIZATION;
-  gOptCfg.optimizationOption.type = QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG;
-  gOptCfg.optimizationOption.floatValue = static_cast<float>(optLevel);
-
-  QnnHtpGraph_CustomConfig_t gVtcmCfg{};
-  gVtcmCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_VTCM_SIZE;
-  gVtcmCfg.vtcmSizeInMB = vtcmMb;
-
-  QnnHtpGraph_CustomConfig_t gHvxCfg{};
-  gHvxCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_NUM_HVX_THREADS;
-  gHvxCfg.numHvxThreads = hvxThreads;
-
-  QnnHtpGraph_CustomConfig_t gPCfg{};
-  gPCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_FINALIZE_CONFIG;
-  gPCfg.finalizeConfig.key = "P";
-  gPCfg.finalizeConfig.value.dataType = QNN_DATATYPE_INT_32;
-  gPCfg.finalizeConfig.value.int32Value = static_cast<int32_t>(pVal);
-
-  QnnGraph_Config_t gc0{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gOptCfg}};
-  QnnGraph_Config_t gc1{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gVtcmCfg}};
-  QnnGraph_Config_t gc2{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gHvxCfg}};
-  QnnGraph_Config_t gc3{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gPCfg}};
-  std::vector<const QnnGraph_Config_t*> graphCfgList{&gc0, &gc1, &gc2};
-  if (pVal > 0) graphCfgList.push_back(&gc3);
-  graphCfgList.push_back(nullptr);
-  uint32_t effectiveP = pVal;
 
   double totalFinMs = 0.0;
+  Qnn_ContextHandle_t context = nullptr;
+  uint32_t effectiveP = pVal;
+  std::vector<uint8_t> bin;
+  bool compiledOk = false;
 
-  for (auto& sg : subgraphs) {
-    Qnn_GraphHandle_t graph = nullptr;
-    err = qnn.graphCreate(context, sg.graphName.c_str(), graphCfgList.data(), &graph);
-    if (err != QNN_SUCCESS && effectiveP > 0 &&
-        QNN_GET_ERROR_CODE(err) == QNN_COMMON_ERROR_NOT_SUPPORTED) {
-      std::fprintf(stderr, "NOTE: FINALIZE_CONFIG(P=%u) unsupported by runtime, continuing without P\n",
-                   effectiveP);
-      effectiveP = 0;
-      graphCfgList = {&gc0, &gc1, &gc2, nullptr};
-      err = qnn.graphCreate(context, sg.graphName.c_str(), graphCfgList.data(), &graph);
-    }
+  for (size_t ci = 0; ci < vtcmCandidates.size(); ++ci) {
+    const uint32_t tryVtcmMb = vtcmCandidates[ci];
+    totalFinMs = 0.0;
+    effectiveP = pVal;
+    context = nullptr;
+
+    QnnHtpContext_CustomConfig_t htpCtxCfg{};
+    htpCtxCfg.option = QNN_HTP_CONTEXT_CONFIG_OPTION_PREPARE_ONLY;
+    htpCtxCfg.isPrepareOnly = true;
+
+    QnnContext_Config_t ctxCfg{};
+    ctxCfg.option = QNN_CONTEXT_CONFIG_OPTION_CUSTOM;
+    ctxCfg.customConfig = &htpCtxCfg;
+    const void* ctxCfgList[] = {&ctxCfg, nullptr};
+
+    err = qnn.contextCreate(backend, device, prepareOnly ? ctxCfgList : nullptr, &context);
     if (err != QNN_SUCCESS) {
-      std::fprintf(stderr, "FAIL: graphCreate(%s) err=%" PRIu64 "\n",
-                   sg.graphName.c_str(), static_cast<uint64_t>(err));
+      std::fprintf(stderr, "FAIL: contextCreate err=%" PRIu64 "\n", static_cast<uint64_t>(err));
       return 1;
     }
 
-    for (auto& wt : sg.tensors) {
-      Qnn_Tensor_t qt{};
-      qt.version = QNN_TENSOR_VERSION_2;
-      qt.v2.id = 0;
-      qt.v2.name = wt.name.c_str();
-      qt.v2.type = wt.type;
-      qt.v2.dataFormat = wt.dataFormat;
-      qt.v2.dataType = wt.dataType;
-      qt.v2.rank = static_cast<uint32_t>(wt.dims.size());
-      qt.v2.dimensions = wt.dims.empty() ? nullptr : wt.dims.data();
-      qt.v2.memType = QNN_TENSORMEMTYPE_RAW;
-      qt.v2.sparseParams.type = QNN_SPARSE_LAYOUT_UNDEFINED;
+    QnnHtpGraph_CustomConfig_t gOptCfg{};
+    gOptCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_OPTIMIZATION;
+    gOptCfg.optimizationOption.type = QNN_HTP_GRAPH_OPTIMIZATION_TYPE_FINALIZE_OPTIMIZATION_FLAG;
+    gOptCfg.optimizationOption.floatValue = static_cast<float>(optLevel);
 
-      if (wt.quantEncoding == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET) {
-        qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_DEFINED;
-        qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_SCALE_OFFSET;
-        qt.v2.quantizeParams.scaleOffsetEncoding.scale = wt.scale;
-        qt.v2.quantizeParams.scaleOffsetEncoding.offset = wt.offset;
-      } else if (wt.quantEncoding == QNN_QUANTIZATION_ENCODING_AXIS_SCALE_OFFSET) {
-        qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_DEFINED;
-        qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_AXIS_SCALE_OFFSET;
-        qt.v2.quantizeParams.axisScaleOffsetEncoding.axis = wt.axis;
-        qt.v2.quantizeParams.axisScaleOffsetEncoding.numScaleOffsets =
-            static_cast<uint32_t>(wt.scaleOffsets.size());
-        qt.v2.quantizeParams.axisScaleOffsetEncoding.scaleOffset =
-            wt.scaleOffsets.empty() ? nullptr : wt.scaleOffsets.data();
-      } else {
-        qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_UNDEFINED;
-        qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_UNDEFINED;
+    QnnHtpGraph_CustomConfig_t gVtcmCfg{};
+    gVtcmCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_VTCM_SIZE;
+    gVtcmCfg.vtcmSizeInMB = tryVtcmMb;
+
+    QnnHtpGraph_CustomConfig_t gHvxCfg{};
+    gHvxCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_NUM_HVX_THREADS;
+    gHvxCfg.numHvxThreads = hvxThreads;
+
+    QnnHtpGraph_CustomConfig_t gPCfg{};
+    gPCfg.option = QNN_HTP_GRAPH_CONFIG_OPTION_FINALIZE_CONFIG;
+    gPCfg.finalizeConfig.key = "P";
+    gPCfg.finalizeConfig.value.dataType = QNN_DATATYPE_INT_32;
+    gPCfg.finalizeConfig.value.int32Value = static_cast<int32_t>(pVal);
+
+    QnnGraph_Config_t gc0{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gOptCfg}};
+    QnnGraph_Config_t gc1{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gVtcmCfg}};
+    QnnGraph_Config_t gc2{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gHvxCfg}};
+    QnnGraph_Config_t gc3{QNN_GRAPH_CONFIG_OPTION_CUSTOM, {&gPCfg}};
+    std::vector<const QnnGraph_Config_t*> graphCfgList{&gc0, &gc1, &gc2};
+    if (effectiveP > 0) graphCfgList.push_back(&gc3);
+    graphCfgList.push_back(nullptr);
+
+    bool vtcmFailed = false;
+    const char* failStage = "";
+    Qnn_ErrorHandle_t failErr = QNN_SUCCESS;
+
+    for (auto& sg : subgraphs) {
+      Qnn_GraphHandle_t graph = nullptr;
+      err = qnn.graphCreate(context, sg.graphName.c_str(), graphCfgList.data(), &graph);
+      if (err != QNN_SUCCESS && effectiveP > 0 &&
+          QNN_GET_ERROR_CODE(err) == QNN_COMMON_ERROR_NOT_SUPPORTED) {
+        std::fprintf(stderr, "NOTE: FINALIZE_CONFIG(P=%u) unsupported by runtime, continuing without P\n",
+                     effectiveP);
+        effectiveP = 0;
+        graphCfgList = {&gc0, &gc1, &gc2, nullptr};
+        err = qnn.graphCreate(context, sg.graphName.c_str(), graphCfgList.data(), &graph);
       }
-
-      if (wt.type == QNN_TENSOR_TYPE_STATIC) {
-        qt.v2.clientBuf.data = wt.rawData.data();
-        qt.v2.clientBuf.dataSize = static_cast<uint32_t>(wt.rawData.size());
-      } else {
-        qt.v2.clientBuf.data = nullptr;
-        qt.v2.clientBuf.dataSize = 0;
-      }
-
-      err = qnn.tensorCreateGraphTensor(graph, &qt);
       if (err != QNN_SUCCESS) {
-        std::fprintf(stderr, "FAIL: tensorCreateGraphTensor(%s:%s) err=%" PRIu64 "\n",
-                     sg.graphName.c_str(), wt.name.c_str(), static_cast<uint64_t>(err));
-        return 1;
+        failStage = "graphCreate";
+        failErr = err;
+        vtcmFailed = true;
+        break;
       }
-      wt.qnn = qt;
-    }
 
-    for (auto& wn : sg.nodes) {
-      std::vector<Qnn_Tensor_t> inT(wn.inputIds.size());
-      for (size_t k = 0; k < wn.inputIds.size(); ++k) inT[k] = sg.tensors[wn.inputIds[k]].qnn;
-      std::vector<Qnn_Tensor_t> outT(wn.outputIds.size());
-      for (size_t k = 0; k < wn.outputIds.size(); ++k) outT[k] = sg.tensors[wn.outputIds[k]].qnn;
+      for (auto& wt : sg.tensors) {
+        Qnn_Tensor_t qt{};
+        qt.version = QNN_TENSOR_VERSION_2;
+        qt.v2.id = 0;
+        qt.v2.name = wt.name.c_str();
+        qt.v2.type = wt.type;
+        qt.v2.dataFormat = wt.dataFormat;
+        qt.v2.dataType = wt.dataType;
+        qt.v2.rank = static_cast<uint32_t>(wt.dims.size());
+        qt.v2.dimensions = wt.dims.empty() ? nullptr : wt.dims.data();
+        qt.v2.memType = QNN_TENSORMEMTYPE_RAW;
+        qt.v2.sparseParams.type = QNN_SPARSE_LAYOUT_UNDEFINED;
 
-      std::vector<Qnn_Param_t> params;
-      params.reserve(wn.scalarParams.size() + wn.tensorParams.size());
-      for (auto& sp : wn.scalarParams) {
-        Qnn_Param_t p{};
-        p.paramType = QNN_PARAMTYPE_SCALAR;
-        p.name = sp.name.c_str();
-        p.scalarParam.dataType = sp.dataType;
-        if (sp.dataType == QNN_DATATYPE_STRING) {
-          p.scalarParam.stringValue = sp.strVal.c_str();
-        } else if (sp.dataType == QNN_DATATYPE_FLOAT_32) {
-          uint32_t fbits = static_cast<uint32_t>(sp.val & 0xFFFFFFFFu);
-          std::memcpy(&p.scalarParam.floatValue, &fbits, sizeof(float));
-        } else if (sp.dataType == QNN_DATATYPE_UINT_32) {
-          p.scalarParam.uint32Value = static_cast<uint32_t>(sp.val);
-        } else if (sp.dataType == QNN_DATATYPE_INT_32) {
-          p.scalarParam.int32Value = static_cast<int32_t>(sp.val);
-        } else if (sp.dataType == QNN_DATATYPE_BOOL_8) {
-          p.scalarParam.bool8Value = static_cast<uint8_t>(sp.val);
+        if (wt.quantEncoding == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET) {
+          qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_DEFINED;
+          qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_SCALE_OFFSET;
+          qt.v2.quantizeParams.scaleOffsetEncoding.scale = wt.scale;
+          qt.v2.quantizeParams.scaleOffsetEncoding.offset = wt.offset;
+        } else if (wt.quantEncoding == QNN_QUANTIZATION_ENCODING_AXIS_SCALE_OFFSET) {
+          qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_DEFINED;
+          qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_AXIS_SCALE_OFFSET;
+          qt.v2.quantizeParams.axisScaleOffsetEncoding.axis = wt.axis;
+          qt.v2.quantizeParams.axisScaleOffsetEncoding.numScaleOffsets =
+              static_cast<uint32_t>(wt.scaleOffsets.size());
+          qt.v2.quantizeParams.axisScaleOffsetEncoding.scaleOffset =
+              wt.scaleOffsets.empty() ? nullptr : wt.scaleOffsets.data();
         } else {
-          p.scalarParam.uint64Value = sp.val;
+          qt.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_UNDEFINED;
+          qt.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_UNDEFINED;
         }
-        params.push_back(p);
-      }
 
-      for (auto& tp : wn.tensorParams) {
-        Qnn_Param_t p{};
-        p.paramType = QNN_PARAMTYPE_TENSOR;
-        p.name = tp.paramName.c_str();
-        p.tensorParam.version = QNN_TENSOR_VERSION_2;
-        p.tensorParam.v2.id = 0;
-        p.tensorParam.v2.name = tp.tensorName.c_str();
-        p.tensorParam.v2.type = QNN_TENSOR_TYPE_STATIC;
-        p.tensorParam.v2.dataFormat = QNN_TENSOR_DATA_FORMAT_DENSE;
-        p.tensorParam.v2.dataType = tp.dataType;
-        p.tensorParam.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_UNDEFINED;
-        p.tensorParam.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_UNDEFINED;
-        p.tensorParam.v2.rank = static_cast<uint32_t>(tp.dims.size());
-        p.tensorParam.v2.dimensions = tp.dims.empty() ? nullptr : tp.dims.data();
-        p.tensorParam.v2.memType = QNN_TENSORMEMTYPE_RAW;
-        p.tensorParam.v2.sparseParams.type = QNN_SPARSE_LAYOUT_UNDEFINED;
-        p.tensorParam.v2.clientBuf.data = tp.data.data();
-        p.tensorParam.v2.clientBuf.dataSize = static_cast<uint32_t>(tp.data.size());
+        if (wt.type == QNN_TENSOR_TYPE_STATIC) {
+          qt.v2.clientBuf.data = wt.rawData.data();
+          qt.v2.clientBuf.dataSize = static_cast<uint32_t>(wt.rawData.size());
+        } else {
+          qt.v2.clientBuf.data = nullptr;
+          qt.v2.clientBuf.dataSize = 0;
+        }
 
-        err = qnn.tensorCreateGraphTensor(graph, &p.tensorParam);
+        err = qnn.tensorCreateGraphTensor(graph, &qt);
         if (err != QNN_SUCCESS) {
-          std::fprintf(stderr, "FAIL: tensorCreateGraphTensor(param %s:%s) err=%" PRIu64 "\n",
-                       wn.name.c_str(), tp.tensorName.c_str(), static_cast<uint64_t>(err));
+          std::fprintf(stderr, "FAIL: tensorCreateGraphTensor(%s:%s) err=%" PRIu64 "\n",
+                       sg.graphName.c_str(), wt.name.c_str(), static_cast<uint64_t>(err));
+          if (qnn.contextFree) qnn.contextFree(context, nullptr);
           return 1;
         }
-        params.push_back(p);
+        wt.qnn = qt;
       }
 
-      Qnn_OpConfig_t op{};
-      op.version = QNN_OPCONFIG_VERSION_1;
-      op.v1.name = wn.name.c_str();
-      op.v1.packageName = wn.packageName.c_str();
-      op.v1.typeName = wn.opType.c_str();
-      op.v1.numOfParams = static_cast<uint32_t>(params.size());
-      op.v1.params = params.empty() ? nullptr : params.data();
-      op.v1.numOfInputs = static_cast<uint32_t>(inT.size());
-      op.v1.inputTensors = inT.empty() ? nullptr : inT.data();
-      op.v1.numOfOutputs = static_cast<uint32_t>(outT.size());
-      op.v1.outputTensors = outT.empty() ? nullptr : outT.data();
+      for (auto& wn : sg.nodes) {
+        std::vector<Qnn_Tensor_t> inT(wn.inputIds.size());
+        for (size_t k = 0; k < wn.inputIds.size(); ++k) inT[k] = sg.tensors[wn.inputIds[k]].qnn;
+        std::vector<Qnn_Tensor_t> outT(wn.outputIds.size());
+        for (size_t k = 0; k < wn.outputIds.size(); ++k) outT[k] = sg.tensors[wn.outputIds[k]].qnn;
 
-      err = qnn.graphAddNode(graph, op);
+        std::vector<Qnn_Param_t> params;
+        params.reserve(wn.scalarParams.size() + wn.tensorParams.size());
+        for (auto& sp : wn.scalarParams) {
+          Qnn_Param_t p{};
+          p.paramType = QNN_PARAMTYPE_SCALAR;
+          p.name = sp.name.c_str();
+          p.scalarParam.dataType = sp.dataType;
+          if (sp.dataType == QNN_DATATYPE_STRING) {
+            p.scalarParam.stringValue = sp.strVal.c_str();
+          } else if (sp.dataType == QNN_DATATYPE_FLOAT_32) {
+            uint32_t fbits = static_cast<uint32_t>(sp.val & 0xFFFFFFFFu);
+            std::memcpy(&p.scalarParam.floatValue, &fbits, sizeof(float));
+          } else if (sp.dataType == QNN_DATATYPE_UINT_32) {
+            p.scalarParam.uint32Value = static_cast<uint32_t>(sp.val);
+          } else if (sp.dataType == QNN_DATATYPE_INT_32) {
+            p.scalarParam.int32Value = static_cast<int32_t>(sp.val);
+          } else if (sp.dataType == QNN_DATATYPE_BOOL_8) {
+            p.scalarParam.bool8Value = static_cast<uint8_t>(sp.val);
+          } else {
+            p.scalarParam.uint64Value = sp.val;
+          }
+          params.push_back(p);
+        }
+
+        for (auto& tp : wn.tensorParams) {
+          Qnn_Param_t p{};
+          p.paramType = QNN_PARAMTYPE_TENSOR;
+          p.name = tp.paramName.c_str();
+          p.tensorParam.version = QNN_TENSOR_VERSION_2;
+          p.tensorParam.v2.id = 0;
+          p.tensorParam.v2.name = tp.tensorName.c_str();
+          p.tensorParam.v2.type = QNN_TENSOR_TYPE_STATIC;
+          p.tensorParam.v2.dataFormat = QNN_TENSOR_DATA_FORMAT_DENSE;
+          p.tensorParam.v2.dataType = tp.dataType;
+          p.tensorParam.v2.quantizeParams.encodingDefinition = QNN_DEFINITION_UNDEFINED;
+          p.tensorParam.v2.quantizeParams.quantizationEncoding = QNN_QUANTIZATION_ENCODING_UNDEFINED;
+          p.tensorParam.v2.rank = static_cast<uint32_t>(tp.dims.size());
+          p.tensorParam.v2.dimensions = tp.dims.empty() ? nullptr : tp.dims.data();
+          p.tensorParam.v2.memType = QNN_TENSORMEMTYPE_RAW;
+          p.tensorParam.v2.sparseParams.type = QNN_SPARSE_LAYOUT_UNDEFINED;
+          p.tensorParam.v2.clientBuf.data = tp.data.data();
+          p.tensorParam.v2.clientBuf.dataSize = static_cast<uint32_t>(tp.data.size());
+
+          err = qnn.tensorCreateGraphTensor(graph, &p.tensorParam);
+          if (err != QNN_SUCCESS) {
+            std::fprintf(stderr, "FAIL: tensorCreateGraphTensor(param %s:%s) err=%" PRIu64 "\n",
+                         wn.name.c_str(), tp.tensorName.c_str(), static_cast<uint64_t>(err));
+            if (qnn.contextFree) qnn.contextFree(context, nullptr);
+            return 1;
+          }
+          params.push_back(p);
+        }
+
+        Qnn_OpConfig_t op{};
+        op.version = QNN_OPCONFIG_VERSION_1;
+        op.v1.name = wn.name.c_str();
+        op.v1.packageName = wn.packageName.c_str();
+        op.v1.typeName = wn.opType.c_str();
+        op.v1.numOfParams = static_cast<uint32_t>(params.size());
+        op.v1.params = params.empty() ? nullptr : params.data();
+        op.v1.numOfInputs = static_cast<uint32_t>(inT.size());
+        op.v1.inputTensors = inT.empty() ? nullptr : inT.data();
+        op.v1.numOfOutputs = static_cast<uint32_t>(outT.size());
+        op.v1.outputTensors = outT.empty() ? nullptr : outT.data();
+
+        err = qnn.graphAddNode(graph, op);
+        if (err != QNN_SUCCESS) {
+          std::fprintf(stderr, "FAIL: graphAddNode(%s:%s) err=%" PRIu64 "\n",
+                       wn.name.c_str(), wn.opType.c_str(), static_cast<uint64_t>(err));
+          if (qnn.contextFree) qnn.contextFree(context, nullptr);
+          return 1;
+        }
+      }
+
+      auto tFin0 = std::chrono::steady_clock::now();
+      err = qnn.graphFinalize(graph, nullptr, nullptr);
+      auto tFin1 = std::chrono::steady_clock::now();
       if (err != QNN_SUCCESS) {
-        std::fprintf(stderr, "FAIL: graphAddNode(%s:%s) err=%" PRIu64 "\n",
-                     wn.name.c_str(), wn.opType.c_str(), static_cast<uint64_t>(err));
-        return 1;
+        failStage = "graphFinalize";
+        failErr = err;
+        vtcmFailed = true;
+        break;
       }
+      totalFinMs += std::chrono::duration<double, std::milli>(tFin1 - tFin0).count();
     }
 
-    auto tFin0 = std::chrono::steady_clock::now();
-    err = qnn.graphFinalize(graph, nullptr, nullptr);
-    auto tFin1 = std::chrono::steady_clock::now();
-    if (err != QNN_SUCCESS) {
-      std::fprintf(stderr, "FAIL: graphFinalize(%s) err=%" PRIu64 "\n",
-                   sg.graphName.c_str(), static_cast<uint64_t>(err));
+    if (vtcmFailed) {
+      if (qnn.contextFree) qnn.contextFree(context, nullptr);
+      context = nullptr;
+      if (ci + 1 < vtcmCandidates.size()) {
+        std::fprintf(stderr, "NOTE: graph compile failed at vtcm=%u MB (%s err=%" PRIu64 "), retrying with vtcm=%u MB\n",
+                     tryVtcmMb, failStage, static_cast<uint64_t>(failErr), vtcmCandidates[ci + 1]);
+        continue;
+      }
+      std::fprintf(stderr, "FAIL: %s err=%" PRIu64 " (vtcm=%u MB)\n",
+                   failStage, static_cast<uint64_t>(failErr), tryVtcmMb);
       return 1;
     }
-    totalFinMs += std::chrono::duration<double, std::milli>(tFin1 - tFin0).count();
+
+    Qnn_ContextBinarySize_t binSize = 0;
+    err = qnn.contextGetBinarySize(context, &binSize);
+    if (err != QNN_SUCCESS || binSize == 0) {
+      std::fprintf(stderr, "FAIL: contextGetBinarySize err=%" PRIu64 " sz=%" PRIu64 "\n",
+                   static_cast<uint64_t>(err), static_cast<uint64_t>(binSize));
+      if (qnn.contextFree) qnn.contextFree(context, nullptr);
+      return 1;
+    }
+
+    bin.assign(static_cast<size_t>(binSize), 0);
+    Qnn_ContextBinarySize_t writtenSize = 0;
+    err = qnn.contextGetBinary(context, bin.data(), binSize, &writtenSize);
+    if (err != QNN_SUCCESS) {
+      std::fprintf(stderr, "FAIL: contextGetBinary err=%" PRIu64 "\n", static_cast<uint64_t>(err));
+      if (qnn.contextFree) qnn.contextFree(context, nullptr);
+      return 1;
+    }
+    bin.resize(static_cast<size_t>(writtenSize));
+    vtcmMb = tryVtcmMb;
+    compiledOk = true;
+    break;
   }
 
-  Qnn_ContextBinarySize_t binSize = 0;
-  err = qnn.contextGetBinarySize(context, &binSize);
-  if (err != QNN_SUCCESS || binSize == 0) {
-    std::fprintf(stderr, "FAIL: contextGetBinarySize err=%" PRIu64 " sz=%" PRIu64 "\n",
-                 static_cast<uint64_t>(err), static_cast<uint64_t>(binSize));
+  if (!compiledOk) {
     return 1;
   }
-
-  std::vector<uint8_t> bin(static_cast<size_t>(binSize));
-  Qnn_ContextBinarySize_t writtenSize = 0;
-  err = qnn.contextGetBinary(context, bin.data(), binSize, &writtenSize);
-  if (err != QNN_SUCCESS) {
-    std::fprintf(stderr, "FAIL: contextGetBinary err=%" PRIu64 "\n", static_cast<uint64_t>(err));
-    return 1;
-  }
-  bin.resize(static_cast<size_t>(writtenSize));
 
   if (patchVtcmMb > 0 && static_cast<uint32_t>(patchVtcmMb) != vtcmMb) {
     if (!patchVtcmBinary(bin, static_cast<uint32_t>(patchVtcmMb))) {

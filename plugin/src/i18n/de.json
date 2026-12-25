@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "Spiel neu starten",
   "npu_extra.sr.temporal": "Anti-Flimmern (Temporal)",
   "npu_extra.sr.temporalDesc": "Zeitliche Stabilisierung · live",
-  "fastgrid.label": "FSR 4 Fast Auflösung",
+  "fastgrid.label": "FSR 4 Fast Internes Raster",
   "fastgrid.auto": "Auto",
-  "fastgrid.autoNote": "Standard · 1080p",
+  "fastgrid.autoNote": "Auto · Wie im Spiel",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "Scharf · 0,75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "CRT Rolling Scan pausiert unter 100 Hz oder 50 echten FPS, um OLED-Flimmern zu vermeiden.",
   "npu_extra.acOverride.label": "Im Offline-Modus erlauben (Anti-Cheat-Ausnahme)",
   "npu_extra.acOverride.desc": "Nur im Einzelspieler mit deaktiviertem Anti-Cheat nutzen. Niemals online verwenden.",
-  "npu_extra.acOverride.warn": "Anti-Cheat erkannt ({ac}). Nur für Offline-Einzelspieler mit deaktiviertem Anti-Cheat aktivieren. Online droht ein Bann."
+  "npu_extra.acOverride.warn": "Anti-Cheat erkannt ({ac}). Nur für Offline-Einzelspieler mit deaktiviertem Anti-Cheat aktivieren. Online droht ein Bann.",
+  "sys.selfcheckBypass": "NPU-Selbsttest umgehen (Exp.)",
+  "sys.selfcheckBypassDesc": "Aktiviert die NPU auch nach fehlgeschlagenem Selbsttest. Sicher ausprobierbar: bei Fehlern ausschalten oder zurück zur GPU.",
+  "sys.npuSelfcheckBypassNote": "NPU-Selbsttest wird umgangen. Bei Bildfehlern oder Abstürzen unten wieder ausschalten, um zur automatischen GPU-Ausweichoption zurückzukehren."
 }

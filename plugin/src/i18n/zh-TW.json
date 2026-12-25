@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "重啟遊戲",
   "npu_extra.sr.temporal": "防閃爍（時域穩定）",
   "npu_extra.sr.temporalDesc": "時域抗閃爍 · 即時生效",
-  "fastgrid.label": "FSR 4 Fast 解析度",
+  "fastgrid.label": "FSR 4 Fast 內部網格",
   "fastgrid.auto": "自動",
-  "fastgrid.autoNote": "預設 · 1080p",
+  "fastgrid.autoNote": "自動 · 符合遊戲",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "清晰 · 0.75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "為防止 OLED 閃爍，低於 100 Hz 或 50 真實 FPS 時 CRT 捲動掃描會暫停。",
   "npu_extra.acOverride.label": "離線模式允許（反作弊例外）",
   "npu_extra.acOverride.desc": "僅限關閉反作弊的單人遊戲使用。切勿在連線時開啟。",
-  "npu_extra.acOverride.warn": "偵測到反作弊（{ac}）。僅可在關閉反作弊的離線單人遊戲中開啟，連線使用可能導致封鎖。"
+  "npu_extra.acOverride.warn": "偵測到反作弊（{ac}）。僅可在關閉反作弊的離線單人遊戲中開啟，連線使用可能導致封鎖。",
+  "sys.selfcheckBypass": "略過 NPU 自我檢測 (實驗性)",
+  "sys.selfcheckBypassDesc": "即使啟動檢測失敗也強制啟用 NPU。可安心嘗試：若有異常請關閉以恢復 GPU 回退。",
+  "sys.npuSelfcheckBypassNote": "已略過 NPU 自我檢測。若出現畫面異常或不穩定，請在下方關閉以恢復自動 GPU 回退。"
 }

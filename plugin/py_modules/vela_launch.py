@@ -670,8 +670,20 @@ def apply_anti_lag_env(env, appid=None, kits=None, args=None, game_dir=None):
     return out
 
 
+def npufg_enabled(appid, kits=None):
+    """True when the game's npu_extra state has FrameGen enabled."""
+    try:
+        settings_dir = os.path.dirname(os.path.normpath(kits or KITS))
+        with open(os.path.join(settings_dir, "npu_extra", f"{appid}.json"), encoding="utf-8") as f:
+            st = json.load(f)
+        return isinstance(st, dict) and bool(st.get("fg"))
+    except (OSError, ValueError):
+        return False
+
+
 def inject_npufg_standby(env, home=None, live_dir=NPUFG_LIVE_DIR, args=None, game_dir=None, kits=None, vela_active=None):
     """Attach VK_LAYER_VELA_npufg in 0ms standby mode so FrameGen can be toggled live mid-game without restarting.
+    Only games whose npu_extra state has FG enabled get the layer; a manifest alone must not attach it.
     Never injects into anti-cheat games or games where Vela is completely OFF (zero footprint)."""
     if env.get("DISABLE_VELA_NPUFG") == "1":
         return env
@@ -685,6 +697,8 @@ def inject_npufg_standby(env, home=None, live_dir=NPUFG_LIVE_DIR, args=None, gam
         return env
     active = vela_active if vela_active is not None else is_vela_active(aid, env, kits=kits)
     if not active:
+        return env
+    if not npufg_enabled(aid, kits=kits):
         return env
     out = dict(env)
     out.setdefault("VELA_NPUFG", "1")

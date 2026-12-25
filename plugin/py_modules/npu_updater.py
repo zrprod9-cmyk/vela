@@ -997,7 +997,7 @@ class NpuUpdater:
             "RestartSec=3\n"
             "RestartPreventExitStatus=2 4\n"
             "TimeoutStartSec=40\n"
-            "TimeoutStopSec=10\n"
+            "TimeoutStopSec=5\n"
             "KillMode=mixed\n"
             "\n"
             "[Install]\n"

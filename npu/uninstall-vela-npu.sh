@@ -11,8 +11,16 @@ systemctl stop $UNIT $OLD_UNITS "vela-npu@*.service" "vela-npu-slot@*.service" "
 n=0; while pgrep -x cdsprpcd >/dev/null 2>&1 && [ $n -lt 5 ]; do sleep 1; n=$((n + 1)); done
 systemctl disable $UNIT $OLD_UNITS "vela-npu-slot@*.socket" vela-npu-boot.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/vela-npu-boot.service /etc/sudoers.d/vela-npu-update /var/lib/vela-npu/vela-npu-update.sh
-rm -rf /var/lib/vela-npu/.stage
+rm -rf /etc/systemd/system/vela-npu.service.d /var/cache/vela-npu /run/vela-npu /var/lib/vela-npu/.stage
 rmdir /var/lib/vela-npu 2>/dev/null || true
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+  U_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6 2>/dev/null || true)
+  U_UID=$(id -u "$SUDO_USER" 2>/dev/null || true)
+  if [ -n "$U_UID" ] && [ -d "/run/user/$U_UID" ]; then
+    runuser -u "$SUDO_USER" -- env XDG_RUNTIME_DIR="/run/user/$U_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$U_UID/bus" systemctl --user disable --now vela-npu.service >/dev/null 2>&1 || true
+  fi
+  [ -n "$U_HOME" ] && rm -f "$U_HOME/.local/share/vela/npu_anf_check" 2>/dev/null || true
+fi
 echo "== remove the two extensions (only the files the installer wrote)"
 rm -f /var/lib/extensions/armada-vela-npu.raw /var/lib/extensions/armada-vela-npu.raw.new
 cd /var/lib/extensions/armada-vela-npu-qnn 2>/dev/null && {

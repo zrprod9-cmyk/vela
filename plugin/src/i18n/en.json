@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "Restart game",
   "npu_extra.sr.temporal": "Anti-Shimmer (Temporal)",
   "npu_extra.sr.temporalDesc": "Temporal stabilization · live",
-  "fastgrid.label": "FSR 4 Fast Resolution",
+  "fastgrid.label": "FSR 4 Fast Internal Grid",
   "fastgrid.auto": "Auto",
-  "fastgrid.autoNote": "Default · 1080p",
+  "fastgrid.autoNote": "Auto · Matches game",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "Sharp · 0.75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "CRT Rolling Scan pauses below 100 Hz or 50 real FPS to prevent OLED flicker.",
   "npu_extra.acOverride.label": "Allow in Offline Mode (Anti-Cheat Override)",
   "npu_extra.acOverride.desc": "Use Vela only in single-player with anti-cheat disabled. Never use online.",
-  "npu_extra.acOverride.warn": "Anti-cheat detected ({ac}). Only enable this override for offline single-player with anti-cheat turned off. Using overlays online can risk a ban."
+  "npu_extra.acOverride.warn": "Anti-cheat detected ({ac}). Only enable this override for offline single-player with anti-cheat turned off. Using overlays online can risk a ban.",
+  "sys.selfcheckBypass": "Bypass NPU Self-Check (Experimental)",
+  "sys.selfcheckBypassDesc": "Forces the NPU on even if startup self-check failed. Safe to try: if anything glitches, turn it off or let Vela fall back to the GPU.",
+  "sys.npuSelfcheckBypassNote": "NPU self-check is bypassed. If you see visual glitches or instability, turn off the bypass below to return to automatic GPU fallback."
 }

@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "Redémarrer",
   "npu_extra.sr.temporal": "Anti-scintillement (Temporal)",
   "npu_extra.sr.temporalDesc": "Stabilisation temporelle · en direct",
-  "fastgrid.label": "Résolution FSR 4 Fast",
+  "fastgrid.label": "Grille interne FSR 4 Fast",
   "fastgrid.auto": "Auto",
-  "fastgrid.autoNote": "Défaut · 1080p",
+  "fastgrid.autoNote": "Auto · Selon le jeu",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "Net · 0,75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "Le balayage CRT se met en pause sous 100 Hz ou 50 FPS réels pour éviter le scintillement OLED.",
   "npu_extra.acOverride.label": "Autoriser hors ligne (ignorer anti-triche)",
   "npu_extra.acOverride.desc": "Uniquement en solo avec anti-triche désactivé. Ne jamais utiliser en ligne.",
-  "npu_extra.acOverride.warn": "Anti-triche détecté ({ac}). Activez uniquement hors ligne avec anti-triche désactivé. Risque de bannissement en ligne."
+  "npu_extra.acOverride.warn": "Anti-triche détecté ({ac}). Activez uniquement hors ligne avec anti-triche désactivé. Risque de bannissement en ligne.",
+  "sys.selfcheckBypass": "Ignorer le test NPU (Exp.)",
+  "sys.selfcheckBypassDesc": "Force le NPU même si le test initial a échoué. Sans risque : en cas d’anomalie, désactivez-le pour revenir au GPU.",
+  "sys.npuSelfcheckBypassNote": "Le test initial du NPU est ignoré. En cas de bugs visuels ou d’instabilité, désactivez cette option pour revenir au GPU."
 }

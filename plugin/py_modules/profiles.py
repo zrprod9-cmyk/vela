@@ -129,6 +129,16 @@ PROFILES = {
         ("Spoofing", "Dxgi"): "false",
         ("Inputs", "Fsr2Pattern"): "true",
     }},
+    # Enshrouded (Vulkan, DLSS): it initialises NGX from its own loader before loading
+    # dxgi.dll, so OptiScaler must load from a static import (dbghelp.dll) and intercept
+    # nvngx.dll / nvngx_dlss.dll. Proton disables NVAPI without an NVIDIA kernel module;
+    # PROTON_FORCE_NVAPI makes OptiScaler classify the GPU as DLSS-capable.
+    "1203620": {"name": "Enshrouded", "proxy_dll": "dbghelp.dll",
+                "ini": {("Libraries", "NvngxDlssPath"): "dbghelp.dll"},
+                "env": ["PROTON_FORCE_NVAPI=1"]},
+    # SILENT HILL f (UE5, DX12): the first downsample draw after FSR 4 loses bindings without
+    # the game's graphics root signature, causing full-screen brightness flicker.
+    "2947440": {"name": "SILENT HILL f", "ini": {("Hotfix", "RestoreGraphicSignature"): "true"}},
 }
 
 
@@ -152,6 +162,8 @@ EXES = {
     "sottr.exe": "750920",
     "rdr2.exe": "1174180",
     "playrdr2.exe": "1174180",
+    "enshrouded.exe": "1203620",
+    "shf-win64-shipping.exe": "2947440",
 }
 _SHORTCUTS = {}  # shortcut appid -> the Steam appid whose profile it uses (set by every scan of the shortcut)
 
@@ -208,6 +220,12 @@ def static_fsr2(appid):
 def dx12_only(appid):
     """DX12O: the game's kit runs only on DX12 (vela-launch: -dx12 when the command has no API flag, no kit with -dx11)."""
     return bool((profile(appid) or {}).get("dx12_only"))
+
+
+def proxy_dll(appid):
+    """The profile's preferred OptiScaler proxy DLL (for games that load dxgi.dll too late), or None."""
+    p = (profile(appid) or {}).get("proxy_dll")
+    return p if isinstance(p, str) and p else None
 
 
 def game_cfg(appid):

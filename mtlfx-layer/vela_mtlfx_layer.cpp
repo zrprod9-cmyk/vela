@@ -60,7 +60,7 @@
 #include "ffx_upscale.h"
 
 #define VML_EXPORT extern "C" __attribute__((visibility("default")))
-#define VML_BUILD 7
+#define VML_BUILD 8
 
 namespace {
 
@@ -349,7 +349,13 @@ struct DeviceData {
 
     // Machlator's FSR 3.1 pipelines (set once, read without the lock)
     std::atomic<bool> fsr3_known{false};
-    VkPipeline fsr3_pipe[kPasses + 1]{};  // [8]: prepare inputs for standard depth
+    // [0..7] the passes; then the variants Machlator makes of them (prepare inputs for standard depth; Machlator 0.5:
+    // prepare reactivity with the game's reactive mask, accumulate through the device's cubic filter)
+    static constexpr int kMaxPipes = 12;
+    VkPipeline fsr3_pipe[kMaxPipes]{};
+    int fsr3_pass[kMaxPipes]{};
+    bool fsr3_std[kMaxPipes]{};
+    int fsr3_n = 0;
 
     // FSR 4 (the context is used under ctx_mtx: Machlator records its MetalFX passes on one thread at a time anyway)
     std::mutex ctx_mtx;
@@ -994,10 +1000,10 @@ VKAPI_ATTR void VKAPI_CALL vml_DestroyPipelineLayout(VkDevice device, VkPipeline
     d->DestroyPipelineLayout(device, pl, a);
 }
 
-bool spec_true(const VkSpecializationInfo* s) {
+bool spec_true(const VkSpecializationInfo* s, uint32_t id = 0) {
     if (!s || !s->pMapEntries || !s->pData) return false;
     for (uint32_t i = 0; i < s->mapEntryCount; ++i)
-        if (s->pMapEntries[i].constantID == 0 && s->pMapEntries[i].size == 4 &&
+        if (s->pMapEntries[i].constantID == id && s->pMapEntries[i].size == 4 &&
             s->pMapEntries[i].offset + 4 <= s->dataSize) {
             uint32_t v;
             std::memcpy(&v, static_cast<const uint8_t*>(s->pData) + s->pMapEntries[i].offset, 4);
@@ -1011,31 +1017,56 @@ VKAPI_ATTR VkResult VKAPI_CALL vml_CreateComputePipelines(VkDevice device, VkPip
                                                           const VkAllocationCallbacks* a, VkPipeline* out) {
     DeviceData* d = device_of(key(device));
     const VkResult r = d->CreateComputePipelines(device, cache, n, ci, a, out);
-    if (r != VK_SUCCESS || t_inside || n != kPasses + 1) return r;
-    // Machlator's FSR 3.1 batch: 8 passes with 8 different modules and layouts, then pass 0's module again with
-    // specialization constant 0 = true (standard depth)
-    if (ci[kPasses].stage.module != ci[0].stage.module || ci[kPasses].layout != ci[0].layout) return r;
-    if (spec_true(ci[0].stage.pSpecializationInfo) || !spec_true(ci[kPasses].stage.pSpecializationInfo)) return r;
-    for (uint32_t i = 0; i < kPasses; ++i)
+    if (r != VK_SUCCESS || t_inside || n < kPasses + 1 || n > (uint32_t)DeviceData::kMaxPipes) return r;
+    // Machlator's FSR 3.1 batch (runtime/graphics/metal/metal_runtime_mtlfx.inl, mtlfx::fsr3::ensure): the 8 passes with 8
+    // different modules and layouts, then variants. A variant on a pass's module is that pass (specialization constant
+    // 0 = true: prepare inputs for standard depth; 1 = true: prepare reactivity with a reactive mask, Machlator 0.5); one
+    // on a module of its own is the accumulate pass through the device's cubic filter (Machlator 0.5, kAccumulateCubic).
+    // The standard-depth variant of pass 0 is always there: it is what tells this batch from any other.
+    for (uint32_t i = 0; i < kPasses; ++i) {
+        if (spec_true(ci[i].stage.pSpecializationInfo, 0) || spec_true(ci[i].stage.pSpecializationInfo, 1)) return r;
         for (uint32_t j = i + 1; j < kPasses; ++j)
             if (ci[i].stage.module == ci[j].stage.module || ci[i].layout == ci[j].layout) return r;
-    std::unique_lock<std::shared_mutex> l(d->mtx);
-    for (uint32_t i = 0; i < kPasses; ++i) {
-        auto it = d->playouts.find(ci[i].layout);
-        if (it == d->playouts.end()) return r;
     }
-    for (uint32_t i = 0; i < kPasses; ++i) d->fsr3_dsl[d->playouts[ci[i].layout]] = (int)i;
-    for (uint32_t i = 0; i <= kPasses; ++i) d->fsr3_pipe[i] = out[i];
+    int pass_of[DeviceData::kMaxPipes];
+    bool std_of[DeviceData::kMaxPipes]{};
+    bool have_std = false;
+    for (uint32_t i = 0; i < n; ++i) {
+        pass_of[i] = i < (uint32_t)kPasses ? (int)i : -1;
+        if (i < (uint32_t)kPasses) continue;
+        for (uint32_t k = 0; k < (uint32_t)kPasses; ++k)
+            if (ci[i].stage.module == ci[k].stage.module) {
+                if (ci[i].layout != ci[k].layout) return r;
+                pass_of[i] = (int)k;
+            }
+        if (pass_of[i] == 0) {
+            if (!spec_true(ci[i].stage.pSpecializationInfo, 0)) return r;
+            std_of[i] = have_std = true;
+        } else if (pass_of[i] < 0) {
+            pass_of[i] = 6;  // accumulate, through the device's cubic filter
+        }
+    }
+    if (!have_std) return r;
+    std::unique_lock<std::shared_mutex> l(d->mtx);
+    for (uint32_t i = 0; i < n; ++i)
+        if (!d->playouts.count(ci[i].layout)) return r;
+    for (uint32_t i = 0; i < n; ++i) {
+        d->fsr3_dsl[d->playouts[ci[i].layout]] = pass_of[i];
+        d->fsr3_pipe[i] = out[i];
+        d->fsr3_pass[i] = pass_of[i];
+        d->fsr3_std[i] = std_of[i];
+    }
+    d->fsr3_n = (int)n;
     d->fsr3_known.store(true, std::memory_order_release);
-    logf("Machlator's FSR 3.1 passes found (MetalFX temporal scaler): FSR 4 takes their place");
+    logf("Machlator's FSR 3.1 passes found (MetalFX temporal scaler, %u pipelines): FSR 4 takes their place", n);
     return r;
 }
 
 VKAPI_ATTR void VKAPI_CALL vml_DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks* a) {
     DeviceData* d = device_of(key(device));
     if (!t_inside && p && d->fsr3_known.load(std::memory_order_acquire)) {
-        for (VkPipeline& x : d->fsr3_pipe)
-            if (x == p) {
+        for (int i = 0; i < d->fsr3_n; ++i)
+            if (d->fsr3_pipe[i] == p) {
                 d->fsr3_known.store(false, std::memory_order_release);
                 break;
             }
@@ -1202,8 +1233,9 @@ VKAPI_ATTR void VKAPI_CALL vml_CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBi
     if (!t_inside && bp == VK_PIPELINE_BIND_POINT_COMPUTE && d->fsr3_known.load(std::memory_order_acquire)) {
         Capture& c = t_cap;
         int pass = -1;
-        for (int i = 0; i <= kPasses; ++i)
-            if (d->fsr3_pipe[i] == p) pass = i == kPasses ? 0 : i;
+        bool std_depth = false;
+        for (int i = 0; i < d->fsr3_n; ++i)
+            if (d->fsr3_pipe[i] == p) pass = d->fsr3_pass[i], std_depth = d->fsr3_std[i];
         if (pass >= 0) {
             if (c.cmd != cmd) {  // another command buffer: whatever was held for the old one is gone with its frame
                 c.held.clear();
@@ -1212,7 +1244,7 @@ VKAPI_ATTR void VKAPI_CALL vml_CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBi
             c.cmd = cmd;
             c.pass = pass;
             c.pipe = p;
-            c.std_depth = p == d->fsr3_pipe[kPasses];
+            c.std_depth = std_depth;
         } else if (c.cmd == cmd) {
             c.pass = -1;
         }

@@ -6,8 +6,9 @@
 Description=Vela NPU: cDSP guest-OS listener (cdsprpcd) for fsr4npud
 # vela-npu-setup.service waits for the device node (a ConditionPathExists on it raced its creation at boot).
 Requires=vela-npu-setup.service
-Conflicts=cdsprpcd.service
+Conflicts=cdsprpcd.service shutdown.target
 After=vela-npu-setup.service cdsprpcd.service
+Before=shutdown.target reboot.target halt.target
 StopWhenUnneeded=yes
 
 [Service]
@@ -20,7 +21,7 @@ Restart=on-failure
 RestartSec=3
 # AEE_EITEMBUSY: another cdsprpcd already holds the root PD (as in upstream fastrpc cdsprpcd.service)
 RestartPreventExitStatus=32
-TimeoutStopSec=10
+TimeoutStopSec=5
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SYS_NICE CAP_IPC_LOCK
 ProtectSystem=strict

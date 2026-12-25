@@ -1530,8 +1530,17 @@ _RX_RDR2_ADAPTER = re.compile(r'<adapterIndex\s+value="(\d+)"', re.I)
 
 def observed_api(text):
     """Best-effort runtime API ('vulkan' | 'dx12' | 'dx11' | None) observed in OptiScaler.log."""
+    # OptiScaler's own GPU probe (IdentifyGpu::updateD3d12Capabilities) creates a D3D12 device
+    # through vkd3d-proton in every game, native Vulkan included: its hook logs
+    # "hkD3D12CreateDevice Adapter Desc: ..." before the "Detected GPUs:" summary. That probe
+    # is not the game using DX12, so look for DX12 only after the summary (the game's own
+    # D3D12CreateDevice, DX12 swapchain or NGX D3D12 init). Enshrouded (native Vulkan with both
+    # DX12 and Vulkan markers) otherwise reports observed "dx12", Vela keeps the D3D route and
+    # never adds VELA_VK_SPOOF_GPU=nvidia / VELA_VK_FSR4=1.
+    probe = text.find("Detected GPUs:")
+    game = text[probe:] if probe >= 0 else text
     has_vk = bool(_RX_VK_LOG.search(text))
-    has_dx12 = bool(_RX_DX12_LOG.search(text))
+    has_dx12 = bool(_RX_DX12_LOG.search(game))
     has_dx11 = bool(_RX_DX11_LOG.search(text))
     if has_dx12:
         return "dx12"
@@ -1798,7 +1807,7 @@ class Sgsr3:
             p = str(st.get("proxy_dll") or "").strip().lower()
             if p in PROXY_DLLS:
                 return p
-        return self.get_override(appid).get("proxy_dll") or DEFAULT_PROXY_DLL
+        return self.get_override(appid).get("proxy_dll") or profiles.proxy_dll(appid) or DEFAULT_PROXY_DLL
 
     def validate_override(self, appid, exe=None, proxy_dll=None):
         """Validate and normalize (exe, proxy_dll) override without mutating state."""
@@ -2121,17 +2130,19 @@ class Sgsr3:
         path = os.path.join(self.kit_root(appid), "steam.json")
         rec = self._read_json(path)
         if on:
-            if velakit.LAUNCHER_TOKEN in launchopts.words(launch_options):
+            if velakit.LAUNCHER_TOKEN in launchopts.before_words(launch_options):
                 return launch_options
             if launchopts.wrapped_cmd(launch_options):
                 # V02: options changed to a wrapped %command% after the setup: the launcher in front would start "eval" as a
                 # program. They stay as the player wrote them (the game starts, without Vela)
                 self.log(f"sgsr3: {appid}: launch options wrap %command% in a shell command, Vela's launcher is not put in front")
                 return launch_options
-            new, rec = launchopts.add(launch_options, [velakit.LAUNCHER_TOKEN])
+            cleaned = launchopts.strip_after_cmd(launch_options, velakit.LAUNCHER_TOKEN)
+            new, rec = launchopts.add(cleaned, [velakit.LAUNCHER_TOKEN])
             _atomic_write(path, json.dumps(rec).encode("utf-8"))
             return new
         new = launchopts.remove(launch_options, rec or {"env": [velakit.LAUNCHER_TOKEN]})
+        new = launchopts.strip_after_cmd(new, velakit.LAUNCHER_TOKEN)
         if rec:
             os.replace(path, os.path.join(self.kit_root(appid), "steam.off.json"))
         return new

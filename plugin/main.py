@@ -1101,7 +1101,7 @@ class Plugin:
             return None
         seen = getattr(self, "_launch_seen", {}).get(appid)
         if isinstance(seen, str) and self.s3.install_mode(appid) == "launcher" and launchopts.wrapped_cmd(seen) \
-                and velakit.LAUNCHER_TOKEN not in launchopts.words(seen):
+                and velakit.LAUNCHER_TOKEN not in launchopts.before_words(seen):
             return "wrapped"
         if s3.get("kit_missing"):
             return "left_out"  # KIT1: vela-launch refuses an incomplete kit on every launch: the panel says so also while idle
@@ -1125,7 +1125,7 @@ class Plugin:
         if mode == "wrapper":
             return False  # nothing of Vela's is in Steam's options
         if mode == "launcher":
-            return velakit.LAUNCHER_TOKEN not in have and not launchopts.wrapped_cmd(seen)
+            return velakit.LAUNCHER_TOKEN not in launchopts.before_words(seen) and not launchopts.wrapped_cmd(seen)
         st = self.npu.read(appid) or {}
         if st.get("on") and seen != st.get("launch_set"):
             return any(t not in have for t in st.get("tokens") or ())

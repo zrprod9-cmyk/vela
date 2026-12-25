@@ -1173,7 +1173,10 @@ class NpuExtra:
         # Gate SR and FG implicit manifests behind explicit enable_environment vars so Vulkan NEVER loads them into
         # Vela-off or anti-cheat processes.
         want_sr = self.sr_layer_found() and (self.sr_ready() or any(st.get("sr", "off") != "off" for st in games.values()))
-        want_fg = self.fg_layer_found() and (self.fg_ready() or any(bool(st.get("fg")) for st in games.values()))
+        # The FG layer is loaded in standby by vela-launch for games whose FG is enabled; a manifest left
+        # behind after the last FG game is turned off makes it load into every Vela game (and can crash
+        # games like Enshrouded at swapchain creation). Keep it only while a game actually wants FG.
+        want_fg = self.fg_layer_found() and any(bool(st.get("fg")) for st in games.values())
         sr_ok = self._sync_one(want_sr, SR_MANIFEST, SR_INSTALLED_MANIFEST, SR_LAYER, SR_LIB, ("VELA_NPUSR", "1"), ("DISABLE_VELA_NPUSR", "1"))
         fg_ok = self._sync_one(want_fg, FG_MANIFEST, FG_INSTALLED_MANIFEST, FG_LAYER, FG_LIB, ("VELA_NPUFG", "1"), ("DISABLE_VELA_NPUFG", "1"))
         return {"sr": sr_ok, "fg": fg_ok}

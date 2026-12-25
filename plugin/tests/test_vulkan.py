@@ -7,6 +7,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "py_modules"))
 import gamecheck  # noqa: E402
 import presets  # noqa: E402
+import profiles  # noqa: E402
 import sgsr3  # noqa: E402
 
 # ---- 1. detection: Vulkan input markers in the exe, Vulkan input DLLs next to it
@@ -58,5 +59,38 @@ assert sgsr3.ASSET_OF[sgsr3.FFXVK_DLL] == "amd_fidelityfx_vk.dll"
 s3src = open(os.path.join(ROOT, "py_modules", "sgsr3.py"), encoding="utf-8").read()
 assert "rel == FFXVK_DLL and fsr3 and not kit[\"static\"] and self.ffxvk_available()" in s3src
 assert sgsr3.DITTO_DLL == "dittosr/amd_fidelityfx_upscaler_dx12.dll"  # the fork's Vulkan loader takes it too
+
+# ---- 6. observed_api: OptiScaler's own IdentifyGpu probe calls D3D12CreateDevice in every game
+# (native Vulkan too) before its "Detected GPUs:" summary. A post-probe D3D12CreateDevice is the
+# game (DX12); a probe-only log is native Vulkan, so Enshrouded gets VELA_VK_SPOOF_GPU=nvidia.
+probe_log = (
+    " Upscalers.VulkanUpscaler: sgsr3\r\n"
+    " hkvkCreateInstance Skipping because DXVK/VKD3D is creating a D3D device\r\n"
+    " GetDriverStore Failed to query adapter info -3FFFFFFE\r\n"
+    " AttachToAdapter DxgiSpoofing and DxgiVRAM is disabled, skipping hooking\r\n"
+    "hkD3D12CreateDevice Adapter Desc: Turnip Adreno (TM) 830\r\n"
+    " hkvkCreateInstance Skipping because DXVK/VKD3D is creating a D3D device\r\n"
+    " hkvkCreateDevice Skipping because DXVK/VKD3D is creating a D3D device\r\n"
+    " Detected GPUs:\n"
+    "                      Turnip Adreno (TM) 830\n"
+    "                          dxgi is dxvk: true, d3d12 is vkd3d-proton: true\n"
+    "\r\n"
+    " hkvkCreateInstance Skipping because DXVK/VKD3D is creating a D3D device\r\n"
+)
+assert sgsr3.observed_api(probe_log) == "vulkan", sgsr3.observed_api(probe_log)
+dx12_log = probe_log + "hkD3D12CreateDevice Adapter Desc: Turnip Adreno (TM) 830\r\n"
+assert sgsr3.observed_api(dx12_log) == "dx12", sgsr3.observed_api(dx12_log)
+# the gamecheck verdict for a mixed DX12+Vulkan title (Enshrouded) becomes Vulkan from it
+enshrouded = {**base, "inputs": ["DLSS", "XeSS"]}
+v = gamecheck.verdict(enshrouded, {"dx12", "vulkan", "DLSS", "XeSS"}, observed=sgsr3.observed_api(probe_log))
+assert v["kind"] == "fsr4" and v.get("vulkan") is True and v["dx11_only"] is False, v
+
+# ---- 7. Enshrouded profile: dbghelp.dll proxy + forced NVAPI + nvngx_dlss redirect
+assert profiles.EXES.get("enshrouded.exe") == "1203620"
+assert profiles.proxy_dll("1203620") == "dbghelp.dll"
+assert profiles.env_tokens("1203620") == ["PROTON_FORCE_NVAPI=1"]
+assert profiles.ini_overrides("1203620") == {("Libraries", "NvngxDlssPath"): "dbghelp.dll"}
+assert sgsr3.ini_values({"appid": "1203620", "live_model": "fsr4fast"})[("Libraries", "NvngxDlssPath")] == "dbghelp.dll"
+assert sgsr3.dll_override_token("dbghelp.dll") == 'WINEDLLOVERRIDES="dbghelp=n,b"'
 
 print("test_vulkan: OK")

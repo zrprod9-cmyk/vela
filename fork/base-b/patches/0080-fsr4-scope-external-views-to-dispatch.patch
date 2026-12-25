@@ -1,0 +1,335 @@
+From 82232172ce41739e9a87f649426424707cbdcc7a Mon Sep 17 00:00:00 2001
+From: Sean Liu <48971218+idealhs@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:58:53 +0800
+Subject: [PATCH] fsr4: optionally bind fresh views for borrowed Vulkan images
+
+A game can destroy a texture and create another with the same VkImage
+and format on a different allocation. A cached view can then point at
+the previous allocation. SILENT HILL f on Turnip exposed this pattern.
+
+With VELA_FSR4_FRESH_VIEWS=1, create helper views per dispatch, update
+the corresponding descriptors and retire each slot with a GPU event.
+Keep the original cache by default. VELA_FSR4_VIEW_TRACE=1 can compare
+new colour descriptors against the original key policy without using
+a stale view for rendering.
+
+diff --git a/OptiScaler/upscalers/sgsr3/Fsr4FrameViews.h b/OptiScaler/upscalers/sgsr3/Fsr4FrameViews.h
+new file mode 100644
+index 0000000..95c2c72
+--- /dev/null
++++ b/OptiScaler/upscalers/sgsr3/Fsr4FrameViews.h
+@@ -0,0 +1,92 @@
++#pragma once
++// External VkImage handles can be recycled while an upscaler context is alive.
++// Use the same slot for the fresh views and the descriptor sets that name them.
++#include <vulkan/vulkan.h>
++#include <cstdint>
++
++template<uint32_t Slots>
++class Fsr4FrameViews
++{
++    struct Slot
++    {
++        VkEvent done = VK_NULL_HANDLE;
++        VkImageView views[4] = {}; // depth, colour, motion and output
++        uint32_t count = 0;
++        bool pending = false;
++
++        void clear(VkDevice device)
++        {
++            while (count)
++                vkDestroyImageView(device, views[--count], nullptr);
++        }
++    };
++    Slot slots[Slots];
++    uint32_t current = 0;
++
++  public:
++    uint32_t index() const { return current; }
++
++    bool begin(VkDevice device)
++    {
++        auto& slot = slots[current];
++        if (slot.pending)
++        {
++            if (vkGetEventStatus(device, slot.done) != VK_EVENT_SET ||
++                vkResetEvent(device, slot.done) != VK_SUCCESS)
++                return false;
++            slot.pending = false;
++        }
++        // Also covers a failed Prepare that never recorded commands.
++        slot.clear(device);
++        return true;
++    }
++
++    VkImageView create(VkDevice device, VkImage image, VkFormat format, VkImageAspectFlags aspect)
++    {
++        auto& slot = slots[current];
++        if (slot.pending || slot.count == 4)
++            return VK_NULL_HANDLE;
++        if (!slot.done)
++        {
++            VkEventCreateInfo ei { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
++            VkEvent event = VK_NULL_HANDLE;
++            if (vkCreateEvent(device, &ei, nullptr, &event) != VK_SUCCESS)
++                return VK_NULL_HANDLE;
++            slot.done = event;
++        }
++        VkImageViewCreateInfo vi { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
++        vi.image = image;
++        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
++        vi.format = format;
++        vi.subresourceRange = { aspect, 0, 1, 0, 1 };
++        VkImageView view = VK_NULL_HANDLE;
++        if (vkCreateImageView(device, &vi, nullptr, &view) != VK_SUCCESS)
++            return VK_NULL_HANDLE;
++        slot.views[slot.count++] = view;
++        return view;
++    }
++
++    void finish(VkCommandBuffer cb)
++    {
++        auto& slot = slots[current];
++        if (!slot.count)
++            return;
++        // Every helper that uses these views is a compute dispatch.
++        vkCmdSetEvent(cb, slot.done, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
++        slot.pending = true;
++        current = (current + 1) % Slots;
++    }
++
++    // Same device-idle precondition as the surrounding helper pipelines.
++    void release(VkDevice device)
++    {
++        for (auto& slot : slots)
++        {
++            slot.clear(device);
++            if (slot.done)
++                vkDestroyEvent(device, slot.done, nullptr);
++            slot = Slot {};
++        }
++        current = 0;
++    }
++};
+diff --git a/OptiScaler/upscalers/sgsr3/Fsr4VkCore.h b/OptiScaler/upscalers/sgsr3/Fsr4VkCore.h
+index 03d8d03..09f319c 100644
+--- a/OptiScaler/upscalers/sgsr3/Fsr4VkCore.h
++++ b/OptiScaler/upscalers/sgsr3/Fsr4VkCore.h
+@@ -11,6 +11,7 @@
+ #include <proxies/Ntdll_Proxy.h>
+ #include <Util.h>
+ #include <vulkan/vulkan.h>
++#include "Fsr4FrameViews.h"
+ #include "Fsr4PrepSpv.h"
+ #include "VelaVkPipeCache.h"
+
+@@ -495,6 +496,12 @@ class Fsr4VkCore
+             LOG_INFO("Vela NPU: off");
+             NpuShown() = false;
+         }
++        _freshViews = EnvOn("VELA_FSR4_FRESH_VIEWS");
++        if (_freshViews)
++        {
++            InitColorTrace();
++            LOG_INFO("Vela FSR 4: fresh external views (bridge, {} event slots, trace {})", MvRing, !!_getDescriptor);
++        }
+         _ready = true;
+         return true;
+     }
+@@ -515,6 +522,11 @@ class Fsr4VkCore
+     bool Prepare(const Img in[3], const Img& out, const Frame& f, Prepared& p, const Img* exposure = nullptr)
+     {
+         p = Prepared {};
++        if (_freshViews && !_frameViews.begin(_vk))
++        {
++            LOG_ERROR("Vela FSR 4: external-view slot still in flight or event failed");
++            return false;
++        }
+         // Depth prep pass: handles non-inverted depth (1 - d) and non-D32/R32F depth formats (D24S8, D16, X8D24)
+         p.depthPass = (!_depthInverted) || (FfxFormat(in[1].fmt) == 0);
+         if (p.depthPass)
+@@ -613,6 +625,8 @@ class Fsr4VkCore
+         const auto r = DispatchFn()(&_ctx, &p.d.header);
+         if (p.outKind != 0)
+             OutCopyRecord(cb, p.outDst, p.outKind);
++        if (_freshViews)
++            _frameViews.finish(cb);
+         if (transition)
+             Transition(cb, in, 3, out, false, exposure);
+         return r;
+@@ -1049,10 +1063,79 @@ class Fsr4VkCore
+         return true;
+     }
+
++    // Optional diagnostics. Compare opaque bytes from NEW views only. A
++    // difference is evidence of changed bindings, not a unique object ID.
++    struct ColorSample
++    {
++        std::vector<uint8_t> first;
++        uint64_t lastUsed;
++    };
++    std::map<MvViewKey, ColorSample> _colorSamples;
++    PFN_vkGetDescriptorEXT _getDescriptor = nullptr;
++    std::vector<uint8_t> _descriptorBytes;
++    uint64_t _samples = 0, _hits = 0, _changed = 0;
++
++    void InitColorTrace()
++    {
++        if (!_freshViews || !EnvOn("VELA_FSR4_VIEW_TRACE"))
++            return;
++        const auto get = reinterpret_cast<PFN_vkGetDescriptorEXT>(vkGetDeviceProcAddr(_vk, "vkGetDescriptorEXT"));
++        if (!get)
++            return;
++        VkPhysicalDeviceDescriptorBufferPropertiesEXT props {
++            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT };
++        VkPhysicalDeviceProperties2 info { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
++        info.pNext = &props;
++        vkGetPhysicalDeviceProperties2(_physical, &info);
++        if (!props.sampledImageDescriptorSize || props.sampledImageDescriptorSize > 4096)
++            return;
++        _descriptorBytes.resize(props.sampledImageDescriptorSize);
++        _getDescriptor = get;
++    }
++
++    void ObserveColor(const Img& src, VkImageView view)
++    {
++        VkDescriptorImageInfo ii {};
++        ii.imageView = view;
++        ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++        VkDescriptorGetInfoEXT di { VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT };
++        di.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
++        di.data.pSampledImage = &ii;
++        std::fill(_descriptorBytes.begin(), _descriptorBytes.end(), 0);
++        _getDescriptor(_vk, &di, _descriptorBytes.size(), _descriptorBytes.data());
++        ++_samples;
++        // Simulate the original 64-entry colour cache, without keeping a view.
++        const MvViewKey key { (uint64_t) (uintptr_t) src.image, (int) src.fmt };
++        bool changed = false;
++        if (auto it = _colorSamples.find(key); it != _colorSamples.end())
++        {
++            ++_hits;
++            it->second.lastUsed = _samples;
++            changed = it->second.first != _descriptorBytes;
++            _changed += changed;
++        }
++        else
++        {
++            if (_colorSamples.size() >= 64)
++            {
++                std::erase_if(_colorSamples, [&](const auto& kv) { return _samples - kv.second.lastUsed > 128; });
++                if (_colorSamples.size() >= 64)
++                    _colorSamples.erase(std::min_element(_colorSamples.begin(), _colorSamples.end(),
++                        [](const auto& a, const auto& b) { return a.second.lastUsed < b.second.lastUsed; }));
++            }
++            _colorSamples.emplace(key, ColorSample { _descriptorBytes, _samples });
++        }
++        if (_samples == 1 || _samples % 600 == 0 || (changed && _changed <= 4))
++            LOG_INFO("Vela view trace: samples {} hits {} changed {} bytes {}", _samples, _hits, _changed,
++                     _descriptorBytes.size());
++    }
++
+     VkImageView CachedHelperView(const Img& src, VkImageAspectFlags aspect,
+                                  std::map<MvViewKey, CachedMvView>& cache,
+                                  std::deque<std::pair<uint64_t, VkImageView>>& retire, uint64_t& calls)
+     {
++        if (_freshViews)
++            return _frameViews.create(_vk, src.image, src.fmt, aspect);
+         calls++;
+         while (!retire.empty() && retire.front().first + 2 * MvRing <= calls)
+         {
+@@ -1139,9 +1222,9 @@ class Fsr4VkCore
+              srcLayout == VK_IMAGE_LAYOUT_GENERAL)
+                 ? srcLayout
+                 : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+-        const uint32_t slot = (uint32_t) (_depthCalls % MvRing);
++        const uint32_t slot = _freshViews ? _frameViews.index() : (uint32_t) (_depthCalls % MvRing);
+         const VkDescriptorSet set = _depthSet[slot];
+-        if (_depthLastView[slot] != src || _depthLastLayout[slot] != sampleLayout)
++        if (_freshViews || _depthLastView[slot] != src || _depthLastLayout[slot] != sampleLayout)
+         {
+             const VkDescriptorImageInfo ii[2] = { { _prepSampler, src, sampleLayout },
+                                                   { VK_NULL_HANDLE, _depthOutView, VK_IMAGE_LAYOUT_GENERAL } };
+@@ -1207,7 +1290,10 @@ class Fsr4VkCore
+
+     VkImageView ColorSourceView(const Img& src)
+     {
+-        return CachedHelperView(src, VK_IMAGE_ASPECT_COLOR_BIT, _colorViewCache, _colorRetire, _colorCalls);
++        auto view = CachedHelperView(src, VK_IMAGE_ASPECT_COLOR_BIT, _colorViewCache, _colorRetire, _colorCalls);
++        if (view && _getDescriptor)
++            ObserveColor(src, view);
++        return view;
+     }
+
+     void ColorRecord(VkCommandBuffer cb, VkImageView src, VkImageLayout srcLayout, const Frame& f)
+@@ -1216,9 +1302,9 @@ class Fsr4VkCore
+         const uint32_t curRh = (f.renderH > 0 && f.renderH <= _rh) ? f.renderH : _rh;
+         const VkImageLayout sampleLayout =
+             (srcLayout == VK_IMAGE_LAYOUT_GENERAL) ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+-        const uint32_t slot = (uint32_t) (_colorCalls % MvRing);
++        const uint32_t slot = _freshViews ? _frameViews.index() : (uint32_t) (_colorCalls % MvRing);
+         const VkDescriptorSet set = _colorSet[slot];
+-        if (_colorLastView[slot] != src || _colorLastLayout[slot] != sampleLayout)
++        if (_freshViews || _colorLastView[slot] != src || _colorLastLayout[slot] != sampleLayout)
+         {
+             const VkDescriptorImageInfo ii[2] = { { _prepSampler, src, sampleLayout },
+                                                   { VK_NULL_HANDLE, _colorOutView, VK_IMAGE_LAYOUT_GENERAL } };
+@@ -1324,9 +1410,9 @@ class Fsr4VkCore
+         b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                              nullptr, 0, nullptr, 1, &b);
+-        const uint32_t slot = (uint32_t) (_outCalls % MvRing);
++        const uint32_t slot = _freshViews ? _frameViews.index() : (uint32_t) (_outCalls % MvRing);
+         const VkDescriptorSet set = _outSet[slot];
+-        if (_outLastView[slot] != dstView)
++        if (_freshViews || _outLastView[slot] != dstView)
+         {
+             const VkDescriptorImageInfo ii[2] = { { _prepSampler, _outBridgeView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+                                                   { VK_NULL_HANDLE, dstView, VK_IMAGE_LAYOUT_GENERAL } };
+@@ -1354,6 +1440,7 @@ class Fsr4VkCore
+     {
+         if (_vk != VK_NULL_HANDLE)
+         {
++            _frameViews.release(_vk);
+             for (auto* c : { &_depthViewCache, &_colorViewCache, &_outViewCache })
+                 for (auto& kv : *c)
+                     vkDestroyImageView(_vk, kv.second.view, nullptr);
+@@ -1379,6 +1466,9 @@ class Fsr4VkCore
+             if (_outBridge.image) vkDestroyImage(_vk, _outBridge.image, nullptr);
+             if (_outMem) vkFreeMemory(_vk, _outMem, nullptr);
+         }
++        _colorSamples.clear();
++        _getDescriptor = nullptr;
++        _samples = _hits = _changed = 0;
+         _depthViewCache.clear(); _depthRetire.clear();
+         _colorViewCache.clear(); _colorRetire.clear();
+         _outViewCache.clear(); _outRetire.clear();
+@@ -1526,6 +1616,8 @@ class Fsr4VkCore
+             return VK_NULL_HANDLE;
+         }
+         const MvViewKey key { (uint64_t) (uintptr_t) src.image, (int) src.fmt };
++        if (_freshViews)
++            return _frameViews.create(_vk, src.image, src.fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+         if (auto it = _mvViewCache.find(key); it != _mvViewCache.end())
+         {
+             it->second.lastUsed = _mvCalls;
+@@ -1597,9 +1689,9 @@ class Fsr4VkCore
+         pc.rsize[1] = (int32_t) curRh;
+         pc.display = _mvDisplay ? 1u : 0u;
+
+-        const uint32_t mvSlot = (uint32_t) (_mvCalls % MvRing);
++        const uint32_t mvSlot = _freshViews ? _frameViews.index() : (uint32_t) (_mvCalls % MvRing);
+         const VkDescriptorSet set = _mvSet[mvSlot];
+-        if (_mvLastBoundView[mvSlot] != src)
++        if (_freshViews || _mvLastBoundView[mvSlot] != src)
+         {
+             const VkDescriptorImageInfo ii[2] = { { _mvSampler, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+                                                   { VK_NULL_HANDLE, _mvOutView, VK_IMAGE_LAYOUT_GENERAL } };
+@@ -1702,6 +1794,8 @@ class Fsr4VkCore
+     bool _ready = false;
+     bool _depthInverted = true;
+     bool _infClamp = false;
++    bool _freshViews = false;
++    Fsr4FrameViews<MvRing> _frameViews;
+     bool _autoExposure = true;
+     bool _v402 = false;
+     bool _lite = false;

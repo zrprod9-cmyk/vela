@@ -1,13 +1,13 @@
 #!/bin/sh
-# Builds the rootless Vela NPU user bundle, package 44: vela-npu-user-44.tar.zst.
-# Includes 4 new high-res CuNNy SR models (28 SR, 60 canonical + 4 aliases = 64) and experimental Q-7790 (Retroid Pocket Duo) support.
+# Builds the rootless Vela NPU user bundle, package 45: vela-npu-user-45.tar.zst.
+# Changes vs package 44: Q-7790 -> CQ7790S/SM7750 (733) compat + VTCM fallback, SM8650/v75 strict repeatability self-check, fast clean shutdown.
 # Extracts atomically into ~/.local/share/vela/npu/ for rootless Armada Store (armadaOS PR #1035+).
 # Excludes OS-provided cdsprpcd, libcdsprpc.so*, libcdsp_default_listener.so*, fastrpc_shell_unsigned_3, libc++.so.1, libc++abi.so.1.
 # Reproducible: fixed SOURCE_DATE_EPOCH, owner=0/group=0, sorted tar, single-threaded zstd -19.
 set -e
 umask 022
 export LC_ALL=C
-VER=44
+VER=45
 EPOCH=1761955200   # 2025-11-01 00:00 UTC
 export SOURCE_DATE_EPOCH=$EPOCH
 dnf -y -q install tar zstd patchelf binutils >/dev/null 2>&1 || true
@@ -95,7 +95,7 @@ echo "$QLIC_FILES" | while read -r sha src dst; do
 done
 
 cat > "$T/licenses/README.txt" <<R
-Vela NPU rootless user bundle, package $VER (Vela v0.31.0).
+Vela NPU rootless user bundle, package $VER (Vela v0.33.0).
 Installed into ~/.local/share/vela/npu/ with a systemd user service (~/.config/systemd/user/vela-npu.service).
 Uses OS-provided cdsprpcd.service, libcdsprpc.so.1, and DSP shell (/usr/share/hexagon-dsp/..., fastrpc_shell_unsigned_3, libc++.so.1, libc++abi.so.1).
 Qualcomm AI Engine Direct SDK runtime $QAIRT_VER, redistributed unmodified (19 files: 7 host libs incl. libQnnHtpPrepare.so + 12 HTP skels for V73/V75/V79/V81).

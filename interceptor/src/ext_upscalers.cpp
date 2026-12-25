@@ -467,8 +467,12 @@ class Fsr4 : public Upscaler
             cl->SetDescriptorHeaps(n, dummy);
             if (_dummyRs)
             {
+                // the compute binding only: RestoreGameState replays the game's compute state (heaps, compute root
+                // signature, pipeline, root arguments), and the 0-parameter dummy makes that restore a change for
+                // vkd3d-proton. The provider never changes the game's graphics root signature and RestoreGameState
+                // does not restore it, so a dummy there would leave the game without its own signature and its next
+                // root-parameter set would fail vkd3d-proton's assert(index < root_signature->parameter_count).
                 cl->SetComputeRootSignature(_dummyRs);
-                cl->SetGraphicsRootSignature(_dummyRs);
             }
         }
         if (RestoreGameState(cl) == 0)

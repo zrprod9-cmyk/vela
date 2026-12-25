@@ -76,3 +76,6 @@ bfd1157cb0f0f3f53bdaf8428d412990 *0070-Vulkan-skip-the-menu-swapchain-without-a-
 b9c459403718a5c2a45d7b72d6cc76ba *0075-v0.26-fix-FSR4-dynamic-res-resource-size-and-defer-r.patch
 96259d149b6c0ef1dd6da2eae7f7061a *0076-v0.26-fallback-to-amd_fidelityfx_dx12.dll-when-modul.patch
 9a7fc86e49f336ee18ee6dd1c4470010 *0077-D3D12-ignore-self-module-when-running-as-d3d12-proxy.patch
+e5b18257be2136f2acdc84cebf3bc6c9 *0078-DXGI-spoof-keep-it-on-for-unreliable-ARM64EC-caller-names.patch
+d1be10ea7bf29c817391fb20ec6a0b33 *0079-VK-hand-back-drop-the-0-parameter-dummy-root-signature.patch
+2585ccd8595b9c1077758595a31c435f *0080-fsr4-scope-external-views-to-dispatch.patch

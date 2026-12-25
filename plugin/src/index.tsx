@@ -234,7 +234,7 @@ const api = {
   setFastGrid: wrap<[appid: string, grid: number], { fastgrid: number }>("set_fast_grid"),
   setNpuExact: wrap<[appid: string, exact: boolean], { npuexact: number }>("set_npu_exact"),
   setFsr4GpuFallback: wrap<[appid: string, gpuOnly: boolean], { npu: number }>("set_fsr4_gpu_fallback"),
-  setNpuSelfcheckMode: wrap<[mode: "auto" | "fg_only", password?: string | null], { selfcheck_mode: string; needs_password?: boolean; service: any }>("set_npu_selfcheck_mode"),
+  setNpuSelfcheckMode: wrap<[mode: "auto" | "fg_only" | "off", password?: string | null], { selfcheck_mode: string; needs_password?: boolean; service: any }>("set_npu_selfcheck_mode"),
   resetGame: wrap<[appid: string, launch: string | null], Switched>("reset_game"),
   setTargetOverride: wrap<[appid: string, exe: string | null, proxyDll: string | null, launch: string | null, resolution: string | null], { launch_options: string | null; resolution?: string | null; changed: boolean; reapplied: boolean }>("set_target_override"),
   setNvidiaSpoof: wrap<[appid: string, mode: "auto" | "on" | "off"], { nvidia_spoof: "auto" | "on" | "off"; reapplied: boolean }>("set_nvidia_spoof"),
@@ -1093,7 +1093,7 @@ function Content() {
   const [dismissedOsWarn, setDismissedOsWarn] = useState<boolean>(false);
   const [selfcheckErr, setSelfcheckErr] = useState<string | null>(null);
   const [selfcheckNeedPw, setSelfcheckNeedPw] = useState<boolean>(false);
-  const [selfcheckPendingAction, setSelfcheckPendingAction] = useState<"fg_only" | "auto" | "migrate">("fg_only");
+  const [selfcheckPendingAction, setSelfcheckPendingAction] = useState<"fg_only" | "off" | "auto" | "migrate">("fg_only");
   const [selfcheckPw, setSelfcheckPw] = useState<string>("");
   const pollGenRef = useRef(0);
   const lastGsJsonRef = useRef("");
@@ -1271,8 +1271,7 @@ function Content() {
     if (!game) return;
     await api.setFsr4GpuFallback(game.appid, gpuOnly);
   });
-  const toggleNpuFgMode = (useFgMode: boolean, password?: string) => run(async () => {
-    const nextMode: "fg_only" | "auto" = useFgMode ? "fg_only" : "auto";
+  const setNpuSelfcheckMode = (nextMode: "auto" | "fg_only" | "off", password?: string) => run(async () => {
     setSelfcheckErr(null);
     try {
       const r = await api.setNpuSelfcheckMode(nextMode, password ?? null);
@@ -2993,17 +2992,26 @@ function Content() {
               {t("sys.npuNoCdspNote")}
             </div>
           )}
-          {!cdspMissing && (npuSelfcheck || npuFgOnly) && (
+          {!cdspMissing && (npuSelfcheck || npuFgOnly || svc?.selfcheck_mode === "fg_only" || svc?.selfcheck_mode === "off") && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
               <div style={{ ...AMBER_PILL, fontSize: 11 }}>
-                {npuFgOnly ? t("sys.npuFgOnlyNote") : t("sys.npuSelfcheckNote")}
+                {svc?.selfcheck_mode === "off"
+                  ? t("sys.npuSelfcheckBypassNote")
+                  : (npuFgOnly ? t("sys.npuFgOnlyNote") : t("sys.npuSelfcheckNote"))}
               </div>
               <VelaToggleRow
                 label={t("sys.selfcheckFgMode")}
                 description={t("sys.selfcheckFgModeDesc")}
                 checked={npuFgOnly || svc?.selfcheck_mode === "fg_only"}
                 busy={busy}
-                onChange={(v: boolean) => toggleNpuFgMode(v)}
+                onChange={(v: boolean) => setNpuSelfcheckMode(v ? "fg_only" : "auto")}
+              />
+              <VelaToggleRow
+                label={t("sys.selfcheckBypass")}
+                description={t("sys.selfcheckBypassDesc")}
+                checked={svc?.selfcheck_mode === "off"}
+                busy={busy}
+                onChange={(v: boolean) => setNpuSelfcheckMode(v ? "off" : "auto")}
               />
               {selfcheckNeedPw && (
                 <Focusable
@@ -3023,7 +3031,7 @@ function Content() {
                     <VelaBtn
                       variant="primary"
                       busy={busy}
-                      onClick={() => selfcheckPendingAction === "migrate" ? startSysNpuMigrate(selfcheckPw) : toggleNpuFgMode(selfcheckPendingAction === "fg_only", selfcheckPw)}
+                      onClick={() => selfcheckPendingAction === "migrate" ? startSysNpuMigrate(selfcheckPw) : setNpuSelfcheckMode(selfcheckPendingAction, selfcheckPw)}
                       style={{ flex: 1 }}
                     >
                       {t("npu_upd.confirm")}

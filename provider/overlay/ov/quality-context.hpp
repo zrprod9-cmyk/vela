@@ -398,10 +398,16 @@ class QualityContext {
         uint64_t last_serial = 0;
     };
     std::unordered_map<ViewKey, CachedView, ViewKeyHash> view_cache;
+    // Borrowed images can be destroyed and recreated with identical handles.
+    // A fresh view belongs to this dispatch's event-guarded slot, not the cache.
+    const bool fresh_external_views = []{
+        const char* v = std::getenv("VELA_FSR4_FRESH_VIEWS");
+        return v && v[0] == '1';
+    }();
     static constexpr size_t kMaxCachedViews = 128;
     VkImageView get_or_create_view(Frame& frame, VkImage img, VkFormat fmt, VkImageAspectFlags aspect, const char* label) {
         const ViewKey key{img, fmt, aspect};
-        auto it = view_cache.find(key);
+        auto it = fresh_external_views ? view_cache.end() : view_cache.find(key);
         if (it != view_cache.end()) {
             it->second.last_serial = profile_serial;
             return it->second.view;
@@ -426,7 +432,10 @@ class QualityContext {
         VkImageView view = VK_NULL_HANDLE;
         check(vkCreateImageView(device, &vi, nullptr, &view), label);
         try {
-            view_cache.emplace(key, CachedView{view, profile_serial});
+            if (fresh_external_views)
+                frame.views.push_back(view);
+            else
+                view_cache.emplace(key, CachedView{view, profile_serial});
         } catch (...) {
             vkDestroyImageView(device, view, nullptr);
             throw;
@@ -1228,6 +1237,7 @@ public:
         dl_log_layout = VK_IMAGE_LAYOUT_UNDEFINED;
       } catch (...) { release(); throw; }
     }
+    bool uses_fresh_external_views() const noexcept { return fresh_external_views; }
     ~QualityContext() { release(); }
     // True when the upcoming record() call will output 1-frame-delayed color (FSR 4 Exact pipeline mode).
     bool will_delay_1frame() const {

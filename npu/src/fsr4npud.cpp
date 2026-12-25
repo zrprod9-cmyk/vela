@@ -3251,7 +3251,7 @@ static int graphSetChoose() {
   if (!useTolerance) {
     FILE* f = fopen((low + "/SELFCHECK").c_str(), "r"); char n[64], h[32];
     if (f) { if (fscanf(f, "%63s %31s", n, h) == 2 && strlen(h) == 16 && strspn(h, "0123456789abcdef") == 16) { gname = n; want = strtoull(h, nullptr, 16); } fclose(f); }
-    if (gname.empty()) {
+    if (gname.empty() && arch == 73) {
       for (Graph* g : graphs) {
         if (g->key == "nf4_k1h_360" && g->fromWpack) {
           gname = "nf4_k1h_360";
@@ -3281,12 +3281,26 @@ static int graphSetChoose() {
              met.meanDiff, met.bigPct, met.maxDiff, arch, probe.c_str(), (unsigned long long)got, ex, now_ms() - t0);
       } else {
         gSetTxt = "released (repeatability ok)";
-        logf("graph set: released. Repeatability self-check PASS (strict bit-exact: %s hash %016llx, %s, execute %.2f ms, %.0f ms in all)",
-             probe.c_str(), (unsigned long long)got, why.c_str(), ex, now_ms() - t0);
+        logf("graph set: released. Repeatability self-check PASS (strict bit-exact, arch=v%d: %s hash %016llx, %s, execute %.2f ms, %.0f ms in all)",
+             arch, probe.c_str(), (unsigned long long)got, why.c_str(), ex, now_ms() - t0);
       }
       return 0;
     }
     if (r == -1) { logf("graph set: released. Repeatability self-check could not run (%s %s)", probe.c_str(), why.c_str()); return 0; }
+    if (!useTolerance && r == 0 && arch == 75 && gProbe && gProbe->fromWpack) {
+      const string lowPath = cacheBinPath(gProbe, true);
+      string whyL; uint64_t gotL = 0; double exL = 0; SelfCheckMetrics metL;
+      if (compileGraphIfNeeded(gProbe, lowPath, true)) {
+        const int rl = selfCheckRun(lowPath, 0, false, &gotL, &exL, &whyL, &metL);
+        if (rl == 1) {
+          useLow();
+          gSetTxt = "low4 (v75 repeatability: released unstable, low4 ok)";
+          logf("graph set: LOW. Released %s failed strict repeatability on HTP v75 (%s, last hash %016llx); low4 passed (%016llx, execute %.2f ms, %.0f ms in all)",
+               probe.c_str(), why.c_str(), (unsigned long long)got, (unsigned long long)gotL, exL, now_ms() - t0);
+          return 0;
+        }
+      }
+    }
     if (warnOnly) {
       gSetTxt = "released (self-check WARN)";
       logf("WARN graph set: released (FSR4NPUD_SELFCHECK=warn). Repeatability self-check differed for %s (%s, last hash %016llx), continuing anyway",
@@ -3369,6 +3383,10 @@ struct DaemonResources {
       if (gWakeFd >= 0) { close(gWakeFd); gWakeFd = -1; }
     }
     if (isQnn) {
+#ifndef FSR4NPUD_AS_LIBRARY
+      signal(SIGALRM, SIG_DFL);
+      alarm(4);
+#endif
       powerVote(false, "daemon exit");
       if (gPerf && gPcidValid) { gPerf->destroyPowerConfigId(gPcid); gPcidValid = false; }
       for (Graph* g : graphs) {
@@ -3386,6 +3404,9 @@ struct DaemonResources {
 #endif
       if (BE) Q.backendFree(BE);
       if (rDeinit) rDeinit();
+#ifndef FSR4NPUD_AS_LIBRARY
+      alarm(0);
+#endif
     }
     if (watchdog.joinable()) {
       { std::lock_guard<std::mutex> lock(gWdMu); gWdQuit = true; }

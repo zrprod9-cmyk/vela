@@ -8,6 +8,8 @@ Description=Vela NPU: FSR 4 helper daemon for all graphs (QNN HTP on the cDSP)
 Requires=vela-npu-setup.service
 Wants=vela-npu-listener.service
 After=vela-npu-setup.service vela-npu-listener.service
+Before=shutdown.target reboot.target halt.target
+Conflicts=shutdown.target
 StartLimitIntervalSec=120
 StartLimitBurst=6
 
@@ -47,7 +49,7 @@ RestartSec=3
 # 2 = bad options, 4 = every socket name is held by another daemon: a restart cannot help.
 RestartPreventExitStatus=2 4
 TimeoutStartSec=60
-TimeoutStopSec=10
+TimeoutStopSec=5
 KillMode=mixed
 NoNewPrivileges=yes
 CapabilityBoundingSet=

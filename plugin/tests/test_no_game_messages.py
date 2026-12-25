@@ -20,7 +20,7 @@ def ok(cond, what):
     assert cond, what
 
 
-MACHINE = {"name", "lines", "algo", "smooth", "nolock", "env", "ini", "game_cfg", "static_fsr2", "dx12_only", "speed", "follow"}
+MACHINE = {"name", "lines", "algo", "smooth", "nolock", "env", "ini", "game_cfg", "static_fsr2", "dx12_only", "speed", "follow", "proxy_dll"}
 for appid, p in profiles.PROFILES.items():
     ok(set(p) <= MACHINE, (appid, sorted(set(p) - MACHINE)))
     for k in ("note", "hint", "menu_skip", "message", "text"):

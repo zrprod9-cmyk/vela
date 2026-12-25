@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "Reiniciar jogo",
   "npu_extra.sr.temporal": "Anticintilação (Temporal)",
   "npu_extra.sr.temporalDesc": "Estabilização temporal · ao vivo",
-  "fastgrid.label": "Resolução FSR 4 Fast",
+  "fastgrid.label": "Grade interna FSR 4 Fast",
   "fastgrid.auto": "Auto",
-  "fastgrid.autoNote": "Padrão · 1080p",
+  "fastgrid.autoNote": "Auto · Igual ao jogo",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "Nítido · 0,75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "A varredura CRT pausa abaixo de 100 Hz ou 50 FPS reais para evitar cintilação OLED.",
   "npu_extra.acOverride.label": "Permitir offline (ignorar anticheat)",
   "npu_extra.acOverride.desc": "Apenas no modo single-player com anticheat desativado. Nunca use online.",
-  "npu_extra.acOverride.warn": "Anticheat detectado ({ac}). Ative apenas offline com anticheat desativado. Usar online pode gerar banimento."
+  "npu_extra.acOverride.warn": "Anticheat detectado ({ac}). Ative apenas offline com anticheat desativado. Usar online pode gerar banimento.",
+  "sys.selfcheckBypass": "Ignorar teste da NPU (Exp.)",
+  "sys.selfcheckBypassDesc": "Força a NPU ligada mesmo se o teste inicial falhar. Seguro testar: se houver falhas, desligue para voltar à GPU.",
+  "sys.npuSelfcheckBypassNote": "O teste inicial da NPU está ignorado. Se houver falhas visuais ou instabilidade, desligue abaixo para voltar à GPU."
 }

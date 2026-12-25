@@ -212,9 +212,9 @@
   "npu_extra.sr.topRestart": "Reiniciar juego",
   "npu_extra.sr.temporal": "Antiparpadeo (Temporal)",
   "npu_extra.sr.temporalDesc": "Estabilización temporal · en vivo",
-  "fastgrid.label": "Resolución de FSR 4 Fast",
+  "fastgrid.label": "Cuadrícula interna FSR 4 Fast",
   "fastgrid.auto": "Auto",
-  "fastgrid.autoNote": "Defecto · 1080p",
+  "fastgrid.autoNote": "Auto · Igual al juego",
   "fastgrid.810": "810p",
   "fastgrid.810Note": "Nítido · 0,75×",
   "fastgrid.720": "720p",
@@ -523,5 +523,8 @@
   "npu_extra.fg.crtLowHzTip": "El escaneo CRT se pausa por debajo de 100 Hz o 50 FPS reales para evitar parpadeo OLED.",
   "npu_extra.acOverride.label": "Permitir sin conexión (omitir antitrampas)",
   "npu_extra.acOverride.desc": "Solo para un jugador con el antitrampas desactivado. No usar nunca en línea.",
-  "npu_extra.acOverride.warn": "Antitrampas detectado ({ac}). Actívalo solo sin conexión y con el antitrampas desactivado. Usarlo en línea puede causar un baneo."
+  "npu_extra.acOverride.warn": "Antitrampas detectado ({ac}). Actívalo solo sin conexión y con el antitrampas desactivado. Usarlo en línea puede causar un baneo.",
+  "sys.selfcheckBypass": "Omitir prueba de NPU (Exp.)",
+  "sys.selfcheckBypassDesc": "Fuerza la NPU aunque falle la prueba inicial. Seguro de probar: si hay fallos, desactívalo para volver a la GPU.",
+  "sys.npuSelfcheckBypassNote": "Se omitió la prueba inicial de la NPU. Si ves fallos visuales o inestabilidad, desactívalo abajo para volver a la GPU."
 }

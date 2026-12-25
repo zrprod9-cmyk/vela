@@ -1,14 +1,14 @@
 {
-  "dll": "vela-0.27.1 base B (OptiScaler upstream 6de775c5 + 8 Tier-1 cherry-picks + the Vela series; patches 0001-0008, 0010-0021, 0023, 0024, 0024b-0024d, 0025-0077 with 0043a-c; 0067-0069 UE barrier + stack scrub; 0070 Vulkan menu swapchain skip; 0071 RDR2 12on7 skip/rehook; 0072 v0.22-v0.23 fork sync; 0073 Streamline DLSS-G guard, TU100 NoFG, DXGI spoof retry, DD2/Pragmata/VK spoof; 0074 ForceXeLL guard, Halo DX12 FeatureProvider & SGSR3 cleanups; 0075 FSR4 dynamic-res size & deferred release on failed dispatch; 0076 modular FFX loader SR fallback to amd_fidelityfx_dx12.dll & FSR21 retry-loop guard; 0077 D3D12 self-module proxy recursion guard)",
-  "md5": "c6b9b315325da1c2cc92a513930f7537",
-  "built": "2026-12-14",
+  "dll": "vela-0.33.0 base B (OptiScaler upstream 6de775c5 + 8 Tier-1 cherry-picks + the Vela series; patches 0001-0008, 0010-0021, 0023, 0024, 0024b-0024d, 0025-0080 with 0043a-c; 0067-0069 UE barrier + stack scrub; 0070 Vulkan menu swapchain skip; 0071 RDR2 12on7 skip/rehook; 0072 v0.22-v0.23 fork sync; 0073 Streamline DLSS-G guard, TU100 NoFG, DXGI spoof retry, DD2/Pragmata/VK spoof; 0074 ForceXeLL guard, Halo DX12 FeatureProvider & SGSR3 cleanups; 0075 FSR4 dynamic-res size & deferred release on failed dispatch; 0076 modular FFX loader SR fallback to amd_fidelityfx_dx12.dll & FSR21 retry-loop guard; 0077 D3D12 self-module proxy recursion guard; 0078 ARM64EC DXGI spoof caller-name guard; 0079 VK HandHeapsBack drop 0-param dummy root signature; 0080 opt-in VELA_FSR4_FRESH_VIEWS=1 fresh external image views)",
+  "md5": "710caf1dcdc5d00e25bbe5c1ccfa8bf1",
+  "built": "2026-12-25",
   "source": "OptiScaler upstream 6de775c5 (2026-11-25) with Sloptiscaler f80e4da3 (OptiScaler 10.0.0.1, ARM64EC) re-applied on it + the Vela fork patches 0001-0008 and 0010-0021 + 0023, 0024, 0024b, 0024c, 0024d + 0025-0066 (REBASE, fork branch base-b 0e9b5b0c; 0000 upstream-sync, 0009 and 0022 not in this build)",
   "default": "Vela AI (student network: S6-lite (L_2e): c 12/24/48, hh 8, INT8 body, 3 maps (MAPM, MAPP, MAPT rg16f state + sigma), the previous nearness PN (r16f, ping-pong with the history), CT (R11G11B10) for head and resolve; used when vkd3d-proton's device has shaderIntegerDotProduct + shaderStorageImageExtendedFormats, else the fp16 S4s4P2b (lock-cur, --mvsel, --fuse-hd, 16x8, q11bits, alpha 0.75 pp.x); OPTI_SGSR3_RECIPE=fp16 forces P2b; OPTI_SGSR3_STUDENT=1; tensors aliased (26 -> 24 images); falls back to Vela SR on a failed start or failure in the game) and Vela SR (v1f + hp, HUD locks, F_H32H + F_Q10=1, game pre-exposure units); game image views made per call; v1f switches: OPTI_SGSR3_SQ / FLOOR / NCAP / FRESH=<k> / DISOCC / QSTOCH, OPTI_SGSR3_SOFT=<k0>; one Vela AI for every game: no extra amax cut (P2b limits the current sample inside; AMAX_FIXED 0); amax by the upscale ratio min(C <= 0.6, 0.6 (2 / r)^2.2) built in behind AMAX_BY_RATIO = false (for a model trained with it); OPTI_SGSR3_AMAX=<a> fixes it, 0 = none, OPTI_SGSR3_ALPHAK=<k>, OPTI_SGSR3_MK=<m> (student, tests only); /tmp/vela_capture training captures (inputs only, async); OPTI_SGSR3_V1CS=1 v1, OPTI_SGSR3_LINES=2, OPTI_SGSR3_NOLOCK=1 (hp kept), OPTI_SGSR3_NOHP=1, OPTI_SGSR3_NOALIAS=1, OPTI_SGSRFG=1 SGSR-FG",
   "optipatcher": "OptiPatcher.asi v0.42 (44b8106, x64), md5 270137987e5f58b0cb371a6e38c2fedb, the copy the Decky OptiScaler plugin put into Bright Memory",
   "fidelityfx": "amd_fidelityfx_dx12.dll FidelityFX SDK 1.1.4 (file version 1.0.1.41314), signed by AMD, md5 49230ad94ed6169933cd0457501d9cb4",
   "dittosr": "dittosr/amd_fidelityfx_upscaler_dx12.dll = DittoSR 0.5.4 (github.com/Vancete/DittoSR release v0.5.4, MIT), its build/amd_fidelityfx_dx12.dll renamed, md5 a98003a496aa3105c5f9bebf6588e0cc; dittosr/dittosr.ini from the same release (enabled=1, debug 0, indicator 0), md5 a875b0a6bd22a6de135a2c422a9c2139 (LF line endings); the fork's FFX backend loads it for the live model dittosr from OptiScaler's own folder, FSR 3 when it cannot (\"dittosr_live\": the fork has that patch)",
   "ini": "OptiScaler.ini of the fork (with patch 0002); keys set by py_modules/sgsr3.py ini_values()",
-  "fsr4vk": "amd_fidelityfx_upscaler_vk.dll md5 f4a5f44baf62b1b9365046f325e3b73e (the Vela FSR 4 Vulkan provider: lighter Fast and SDR Exact upscaling passes, upgraded Fast quality, live grid setting override + level-transition output surface refresh fix)",
+  "fsr4vk": "amd_fidelityfx_upscaler_vk.dll md5 a64c1e038806671c6d4ab6ec69f07f25 (the Vela FSR 4 Vulkan provider: lighter Fast and SDR Exact upscaling passes, upgraded Fast quality, live grid setting override, level-transition output surface refresh fix, opt-in VELA_FSR4_FRESH_VIEWS=1 fresh external image views)",
   "fsr4vk_lite": false,
   "patches": [
     "0001",
@@ -90,7 +90,10 @@
     "0074",
     "0075",
     "0076",
-    "0077"
+    "0077",
+    "0078",
+    "0079",
+    "0080"
   ],
   "fsr4vk_npu": true,
   "npu_layer": "assets/npu/libVkLayer_VELA_npu.so md5 7ec286ded9df88b52632fc8dea71fee9 (VK_LAYER_VELA_npu v0.24.0: unified launcher skip, fsr4dev handshake decoupled from spoof_on, safe BDA/NV_low_latency strip, adaptive thermal + 3-tier HMX sleep, VelaVkPipeCache)",
@@ -100,8 +103,8 @@
   "dittosr_live": true,
   "vk_live": true,
   "anf_live": true,
-  "npu_system": "Vela NPU package 44 (dev fsr4npud + 2.47.0.260601)",
-  "version": "0.32.1",
-  "panel": "Vela 0.32.1: strict swapchain image-count compatibility for Wolfenstein II, DOOM, and other strict Vulkan games across Universal Upscaling and Frame Generation",
-  "staticfsr": "dxgi.dll md5 24aea9601ff64a9c99dcc80f9c8b5261 (the Resident Evil 4 FSR 2 interceptor, built from interceptor/ of the Vela repository: Level-A hardening + g_cal bounds fix)"
+  "npu_system": "Vela NPU package 45 (dev fsr4npud + 2.47.0.260601)",
+  "version": "0.33.0",
+  "panel": "Vela 0.33.0: ARM64EC DLSS spoof fix, UE 5.4 / Enshrouded / Control / SILENT HILL f fixes, MetalFX Machlator 0.5, launch options ordering fix, Retroid Pocket Duo & SM8650 NPU fixes, optional self-check bypass, and faster clean shutdown",
+  "staticfsr": "dxgi.dll md5 368126979d65b08504bebefd5e43b781 (the Resident Evil 4 FSR 2 interceptor, built from interceptor/ of the Vela repository: Level-A hardening, g_cal bounds fix, compute-only dummy root signature)"
 }

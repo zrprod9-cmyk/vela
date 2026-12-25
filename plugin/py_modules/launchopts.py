@@ -27,6 +27,96 @@ def words(options):
     return [t for t, _, _ in tokens(options)]
 
 
+def before_words(options):
+    """Tokens strictly before the first %command% token (or all tokens if %command% is absent)."""
+    toks = tokens(options)
+    ci = _cmd_index(toks)
+    if ci is None:
+        hold = [i for i, (t, _, _) in enumerate(toks) if CMD in t]
+        return [t for t, _, _ in toks[:hold[0]]] if hold else [t for t, _, _ in toks]
+    return [t for t, _, _ in toks[:ci]]
+
+
+def after_words(options):
+    """Tokens strictly after the %command% token (or [] if %command% is absent)."""
+    toks = tokens(options)
+    ci = _cmd_index(toks)
+    if ci is None:
+        hold = [i for i, (t, _, _) in enumerate(toks) if CMD in t]
+        return [t for t, _, _ in toks[hold[-1] + 1:]] if hold else []
+    return [t for t, _, _ in toks[ci + 1:]]
+
+
+def strip_after_cmd(options, tok):
+    """Remove any occurrence(s) of tok strictly after %command% (preserving surrounding spacing)."""
+    if not isinstance(options, str) or not tok:
+        return options
+    s = options
+    while True:
+        toks = tokens(s)
+        ci = _cmd_index(toks)
+        if ci is None:
+            hold = [i for i, (t, _, _) in enumerate(toks) if CMD in t]
+            if not hold:
+                return s
+            start_idx = hold[-1] + 1
+        else:
+            start_idx = ci + 1
+        hit = None
+        for t, a, b in reversed(toks[start_idx:]):
+            if t == tok:
+                hit = (a, b)
+                break
+        if hit is None:
+            return s
+        s = _cut(s, hit[0], hit[1], False)
+
+
+_WRAPPER_BASENAMES = {"armada-game-launch", "vela-launch", "optiscaler-launch", "mangohud", "gamemoderun", "nativizer"}
+
+
+def _is_wrapper_token(tok):
+    raw = tok.strip("\"'")
+    if not raw or raw.startswith("-"):
+        return False
+    base = raw.rsplit("/", 1)[-1].lower()
+    if base in _WRAPPER_BASENAMES:
+        return True
+    if raw.startswith(("/", "~/")) and (
+        base.endswith(("-launch", "-wrapper"))
+        or "/usr/libexec/" in raw
+        or "/.local/share/vela/bin/" in raw
+    ):
+        return True
+    return False
+
+
+def _prefix_end_index(toks):
+    """Index just past leading env assignments and wrapper prefixes when %command% is missing."""
+    i = 0
+    n = len(toks)
+    while i < n:
+        t = toks[i][0]
+        if env_name(t) is not None:
+            i += 1
+            continue
+        raw = t.strip("\"'")
+        base = raw.rsplit("/", 1)[-1].lower()
+        if base == "gamescope":
+            j = i + 1
+            while j < n and toks[j][0] != "--":
+                j += 1
+            if j < n and toks[j][0] == "--":
+                i = j + 1
+                continue
+            return i
+        if _is_wrapper_token(t):
+            i += 1
+            continue
+        break
+    return i
+
+
 def env_name(tok):
     """FOO for FOO=bar (an environment assignment), else None."""
     m = _RX_NAME.match(tok)
@@ -77,7 +167,17 @@ def add(options, env=(), args=()):
     s = options or ""
     rec = empty_record()
     if not has_cmd(s):  # V02: a quoted "%command%" counted as none and a second one went in front (the game may not start)
-        s = CMD + (" " + s if s.strip() else "")
+        toks0 = tokens(s)
+        pe = _prefix_end_index(toks0)
+        if pe == 0:
+            s = CMD + (" " + s if s.strip() else "")
+        else:
+            after_pos = toks0[pe - 1][2]
+            tail = s[after_pos:]
+            if tail.strip():
+                s = s[:after_pos] + " " + CMD + (" " + tail.lstrip() if tail[:1].isspace() else " " + tail)
+            else:
+                s = s[:after_pos] + " " + CMD
         rec["cmd"] = True
     toks = tokens(s)
     ci = _cmd_index(toks)
@@ -135,9 +235,10 @@ def remove(options, rec):
     if rec.get("cmd"):
         toks = tokens(s)
         if toks and toks[0][0] == CMD and [t for t, _, _ in toks].count(CMD) == 1:
-            s = _cut(s, toks[0][1], toks[0][2], True)
-            if not s.strip():
-                s = ""
+            if len(toks) < 2 or _prefix_end_index(toks[1:]) == 0:
+                s = _cut(s, toks[0][1], toks[0][2], True)
+                if not s.strip():
+                    s = ""
     return s
 
 

@@ -89,7 +89,7 @@ for fam, ids in {
     "warn": ["vkd3d_fl12_2_a740", "manual_latency_1", "armada_game_tweaks", "llvmpipe_env", "llvmpipe_gpu", "adapter_index"],
     "npu_upd": ["doneGpuFallback", "rolledBack", "tryAgain", "errNet", "errHash", "errSpace", "errDsp", "errBusy", "errService", "errCheck", "switchUser"],
     "npu_upd.stage": ["downloading", "verifying", "dsp", "installing", "starting", "checking", "rolling_back"],
-    "sys": ["npuPower", "npuPowerAuto", "npuPowerEco", "npuPowerPerf", "autoEcoBat", "autoEcoBatDesc", "pauseAll", "pauseAllDesc", "resetGame", "resetGameConfirm", "resetGameDone", "npuGpuFallback", "npuSelfcheckNote", "npuFgOnly", "npuFgOnlyNote", "selfcheckFgMode", "selfcheckFgModeDesc", "outdatedOs", "outdatedOsNoMesa"],
+    "sys": ["npuPower", "npuPowerAuto", "npuPowerEco", "npuPowerPerf", "autoEcoBat", "autoEcoBatDesc", "pauseAll", "pauseAllDesc", "resetGame", "resetGameConfirm", "resetGameDone", "npuGpuFallback", "npuSelfcheckNote", "npuFgOnly", "npuFgOnlyNote", "selfcheckFgMode", "selfcheckFgModeDesc", "selfcheckBypass", "selfcheckBypassDesc", "npuSelfcheckBypassNote", "outdatedOs", "outdatedOsNoMesa"],
     "fsr4": ["lowLat", "lowLatDesc", "gpuFallback", "gpuFallbackDesc"],
 }.items():
     for i in ids:

@@ -63,29 +63,54 @@ with tempfile.TemporaryDirectory() as tmp:
                                 chip={"npu": True, "graph_dir": v81_dir}, live_dir=live_dir, proc_root=proc_root)
     assert nx_v81.sr_ready() and nx_v81.fg_ready()
 
-    # sync_manifests installs both FG and SR manifests gated behind explicit enable_environment (zero footprint for Vela-off / Anti-Cheat)
+    # sync_manifests installs the SR manifest when ready, but the FG manifest only while a game wants FG:
+    # a leftover FG manifest makes vela-launch attach VK_LAYER_VELA_npufg in standby to every Vela game.
     nx.sync_manifests()
     fg_man_path = os.path.join(home, ".local", "share", "vulkan", "implicit_layer.d", npu_extra.FG_INSTALLED_MANIFEST)
     sr_man_path = os.path.join(home, ".local", "share", "vulkan", "implicit_layer.d", npu_extra.SR_INSTALLED_MANIFEST)
     assert npu_extra.SR_INSTALLED_MANIFEST < npu_extra.FG_INSTALLED_MANIFEST
-    assert os.path.isfile(fg_man_path) and os.path.isfile(sr_man_path)
+    assert os.path.isfile(sr_man_path)
+    assert not os.path.isfile(fg_man_path), "FG manifest must not stay installed when no game wants FG"
     m_sr0 = json.load(open(sr_man_path))
     assert m_sr0["layer"]["enable_environment"] == {"VELA_NPUSR": "1"}
     assert m_sr0["layer"]["disable_environment"] == {"DISABLE_VELA_NPUSR": "1"}
 
-    # vela_launch.inject_npufg_standby attaches standby env ONLY when Vela is active (never for Vela-off or anti-cheat games)
+    # Enabling FG installs the manifest; turning the last FG game off removes it again
+    fg_test_orig = "MANGOHUD=1 %command% -dx12"
+    fg_test_lo = nx.apply("55555", fg_test_orig, fg=True)
+    assert "VELA_NPUFG=1" in fg_test_lo and os.path.isfile(fg_man_path)
+    assert nx.apply("55555", fg_test_lo, fg=False) == fg_test_orig
+    assert not os.path.isfile(fg_man_path), "FG manifest must be removed when the last FG game is off"
+
+    # vela_launch.inject_npufg_standby attaches standby env ONLY for active Vela games whose state has FG on
+    # (never for Vela-off, anti-cheat, or FG-off games even if a manifest is present)
+    kits_dir = os.path.join(settings, "kits")
     env_in = {"HOME": home, "SteamAppId": "1091500"}
-    env_off = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, kits=os.path.join(settings, "kits"))
+    env_off = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, kits=kits_dir)
     assert "VELA_NPUFG" not in env_off, "Vela-off game must not receive standby VELA_NPUFG=1"
+    env_none = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, kits=kits_dir, vela_active=True)
+    assert "VELA_NPUFG" not in env_none, "FG-off game without state must not receive standby VELA_NPUFG=1"
     env_ac = vela_launch.inject_npufg_standby({"HOME": home, "SteamAppId": "1172470"}, home=home, live_dir=live_dir, vela_active=True)
     assert "VELA_NPUFG" not in env_ac, "Anti-cheat game must not receive standby VELA_NPUFG=1"
-    env_out = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, vela_active=True)
+    # Create the FG manifest and a game state with FG on
+    nx.sync_manifests()
+    nx._write("1091500", {"fg": True})
+    nx.sync_manifests()
+    assert os.path.isfile(fg_man_path)
+    env_out = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, kits=kits_dir, vela_active=True)
     assert env_out["VELA_NPUFG"] == "1" and env_out["VELA_NPUFG_ASYNC"] == "1"
     assert "VKD3D_SWAPCHAIN_LATENCY_FRAMES" not in env_out and "DXVK_MAX_FRAME_LATENCY" not in env_out
     assert env_out["VELA_NPUFG_LIVE_FILE"] == os.path.join(live_dir, "npufg-1091500.ini")
     # Respects DISABLE_VELA_NPUFG=1
-    env_dis = vela_launch.inject_npufg_standby({**env_in, "DISABLE_VELA_NPUFG": "1"}, home=home, live_dir=live_dir, vela_active=True)
+    env_dis = vela_launch.inject_npufg_standby({**env_in, "DISABLE_VELA_NPUFG": "1"}, home=home, live_dir=live_dir, kits=kits_dir, vela_active=True)
     assert "VELA_NPUFG" not in env_dis
+    # FG turned off (state fg=False) -> no standby, even while the manifest is still present for another game
+    nx._write("1091500", {"fg": False})
+    env_off_state = vela_launch.inject_npufg_standby(env_in, home=home, live_dir=live_dir, kits=kits_dir, vela_active=True)
+    assert "VELA_NPUFG" not in env_off_state, "FG-off game state must not receive standby VELA_NPUFG=1"
+    os.remove(nx._state_path("1091500"))
+    nx.sync_manifests()
+    assert not os.path.isfile(fg_man_path)
 
     # Enable Quality 1.5x on a game with existing player options (unified VELA_NPUSR=1 + LIVE_FILE + WSI bypass + LOG_FILE)
     orig = "MANGOHUD=1 %command% -dx12"

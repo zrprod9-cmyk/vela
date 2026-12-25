@@ -12,8 +12,11 @@ Machlator answers a game's `MTLFXTemporalScaler` with AMD FSR 3.1, recorded as e
 linear HDR colour, inverted depth, render-size motion vectors that are not jittered). The layer:
 
 1. **Finds the passes.** Machlator strips the SPIR-V debug names, so the layer goes by shape: one `vkCreateComputePipelines`
-   call of 9 pipelines, passes 0..7 with 8 different modules and layouts, and a 9th that reuses pass 0's module with
-   specialization constant 0 = `VK_TRUE` (prepare inputs for standard, not inverted, depth).
+   call whose first 8 pipelines are passes 0..7 (8 different modules and layouts), followed by variants: one that reuses
+   pass 0's module with specialization constant 0 = `VK_TRUE` (prepare inputs for standard, not inverted, depth: always
+   there), and with Machlator 0.5 also prepare reactivity with constant 1 = `VK_TRUE` (the game's reactive mask) and an
+   accumulate pass on a module of its own (the history through the device's cubic filter, `VK_EXT_filter_cubic`).
+   Machlator 0.4 makes 9 pipelines, 0.5 makes 10 or 11.
 2. **Follows their descriptor sets** (`vkAllocateDescriptorSets` with those set layouts, `vkUpdateDescriptorSets`): pass 0's
    set holds the game's colour, depth and motion vectors (told apart by format) and the `cbFSR3Upscaler` uniform block, which
    Machlator writes through a mapped, host-coherent buffer before it records the passes (render / output size, jitter,
@@ -85,5 +88,8 @@ The second run needs `git`, `python3` and `xz-utils` in the image and network ac
 AYN Odin 3 (SM8750, Adreno 830), armadaOS 20261215, Machlator 0.4.12, Vela 0.28.0 + NPU package 42: *Control Ultimate
 Edition* (Steam, macOS build), MetalFX on, 960x540 -> 1920x1080: FSR 4.1.1 on the NPU (HTP about 4.4 ms, no timeouts or
 errors over thousands of frames), and with NPU FrameGen 2x on top about 40 -> 80 FPS shown.
+
+Machlator 0.5.44 (armadaOS, December 2026), Vela 0.32.1: *Cyberpunk 2077* (macOS build), MetalFX on, 960x540 ->
+1920x1080, all inputs and the output taken as they are (11-pipeline batch).
 
 Licence: GPL-3.0-only (see [`../LICENSING.md`](../LICENSING.md)).
