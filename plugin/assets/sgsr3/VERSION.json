@@ -8,7 +8,7 @@
   "fidelityfx": "amd_fidelityfx_dx12.dll FidelityFX SDK 1.1.4 (file version 1.0.1.41314), signed by AMD, md5 49230ad94ed6169933cd0457501d9cb4",
   "dittosr": "dittosr/amd_fidelityfx_upscaler_dx12.dll = DittoSR 0.5.4 (github.com/Vancete/DittoSR release v0.5.4, MIT), its build/amd_fidelityfx_dx12.dll renamed, md5 a98003a496aa3105c5f9bebf6588e0cc; dittosr/dittosr.ini from the same release (enabled=1, debug 0, indicator 0), md5 a875b0a6bd22a6de135a2c422a9c2139 (LF line endings); the fork's FFX backend loads it for the live model dittosr from OptiScaler's own folder, FSR 3 when it cannot (\"dittosr_live\": the fork has that patch)",
   "ini": "OptiScaler.ini of the fork (with patch 0002); keys set by py_modules/sgsr3.py ini_values()",
-  "fsr4vk": "amd_fidelityfx_upscaler_vk.dll md5 a64c1e038806671c6d4ab6ec69f07f25 (the Vela FSR 4 Vulkan provider: lighter Fast and SDR Exact upscaling passes, upgraded Fast quality, live grid setting override, level-transition output surface refresh fix, opt-in VELA_FSR4_FRESH_VIEWS=1 fresh external image views)",
+  "fsr4vk": "amd_fidelityfx_upscaler_vk.dll md5 8485ee8d653f851bfeff0a8e4be90db7 (the Vela FSR 4 Vulkan provider: lighter Fast and SDR Exact upscaling passes, upgraded Fast quality, 1080p/900p fast grid and auto-grid support, live grid setting override, level-transition output surface refresh fix, opt-in VELA_FSR4_FRESH_VIEWS=1 fresh external image views)",
   "fsr4vk_lite": false,
   "patches": [
     "0001",
@@ -97,14 +97,14 @@
   ],
   "fsr4vk_npu": true,
   "npu_layer": "assets/npu/libVkLayer_VELA_npu.so md5 7ec286ded9df88b52632fc8dea71fee9 (VK_LAYER_VELA_npu v0.24.0: unified launcher skip, fsr4dev handshake decoupled from spoof_on, safe BDA/NV_low_latency strip, adaptive thermal + 3-tier HMX sleep, VelaVkPipeCache)",
-  "npu_fg_layer": "assets/npu/libVkLayer_VELA_npufg.so md5 12130f26117cc7eb86266ce61c243dae (VK_LAYER_VELA_npufg v0.32.1: strict swapchain image-count virtualization for Wolfenstein II/DOOM/strict Vulkan games, DXVK/VKD3D zero-overhead bypass, NPUSR double-virtualization guard)",
-  "npu_sr_layer": "assets/npu/libVkLayer_VELA_npusr.so md5 fa6f7f0ea010b340b7b52a521e7cb972 (VK_LAYER_VELA_npusr v0.32.1: exact minImageCount virtual swapchain with reader-idle WAR-safe slot tracking and srCreatingVirtSwap IPC handshake)",
+  "npu_fg_layer": "assets/npu/libVkLayer_VELA_npufg.so md5 8b1bfa2cd300bd3bfa526e6663cb0f16 (VK_LAYER_VELA_npufg v0.34.0: 320x192 default Quality motion model, cold-compile protocol and reconnect fixes, 4x edge sign fix, gm0_tile tightening)",
+  "npu_sr_layer": "assets/npu/libVkLayer_VELA_npusr.so md5 07328e5b15ae02e0162dec3bac09da3f (VK_LAYER_VELA_npusr v0.34.0: expanded stream deblock levels 0-4)",
   "fsr3_live": true,
   "dittosr_live": true,
   "vk_live": true,
   "anf_live": true,
-  "npu_system": "Vela NPU package 45 (dev fsr4npud + 2.47.0.260601)",
-  "version": "0.33.0",
-  "panel": "Vela 0.33.0: ARM64EC DLSS spoof fix, UE 5.4 / Enshrouded / Control / SILENT HILL f fixes, MetalFX Machlator 0.5, launch options ordering fix, Retroid Pocket Duo & SM8650 NPU fixes, optional self-check bypass, and faster clean shutdown",
+  "npu_system": "Vela NPU package 46 (dev fsr4npud + 2.47.0.260601)",
+  "version": "0.34.0",
+  "panel": "Vela 0.34.0: faster default Quality Frame Generation model, 4x edge handling, cold-compile and updater reliability fixes, 1080p/900p internal grid options, ratio overrides, and RE9/PRAGMATA defaults",
   "staticfsr": "dxgi.dll md5 368126979d65b08504bebefd5e43b781 (the Resident Evil 4 FSR 2 interceptor, built from interceptor/ of the Vela repository: Level-A hardening, g_cal bounds fix, compute-only dummy root signature)"
 }

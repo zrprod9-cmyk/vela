@@ -1360,7 +1360,8 @@ class Plugin:
         # set-up game whatever the model, so FSR 3 -> FSR 4 needs no restart
         try:
             # the Vulkan GPU spoof: every native Vulkan game, only while a DLSS-path model is the pick (presets.VK_DLSS_MODELS)
-            vk = bool(v.get("vulkan")) and model in presets.VK_DLSS_MODELS
+            # and the user has not explicitly turned NVIDIA spoofing off for this game.
+            vk = bool(v.get("vulkan")) and model in presets.VK_DLSS_MODELS and self.s3.get_nvidia_spoof(appid) != "off"
             launch = self._launch_keep(appid, launch, vk)
             cur_lv = self.live.get(appid) if hasattr(self.live, "get") else None
             self.live.set(appid, presets.live_wanted(model, self.npu.status(appid), cur_live=cur_lv))
@@ -1466,10 +1467,42 @@ class Plugin:
         )
 
     def _set_nvidia_spoof(self, appid, mode):
-        return self.s3.set_nvidia_spoof(str(appid), str(mode))
+        appid = str(appid)
+        res = self.s3.set_nvidia_spoof(appid, str(mode))
+        return res
 
     async def set_nvidia_spoof(self, appid, mode):
         return await self._run(self._set_nvidia_spoof, str(appid), str(mode))
+
+    def _set_fresh_views(self, appid, mode):
+        appid = str(appid)
+        res = self.s3.set_fresh_views(appid, str(mode))
+        # Sync launch.json env for overlay kits if already installed so next launch gets VELA_FSR4_FRESH_VIEWS=1 immediately.
+        sc = self.s3.scan(appid)
+        d = self.s3.where(appid, sc)
+        st = self.s3.read_state(d) if d else None
+        if st is not None and self.s3._is_kit(d):
+            cur_opts = self.s3.kit_options(appid)
+            if cur_opts is not None:
+                want_fv = bool(res.get("effective"))
+                rec = self.s3.record(st)
+                if want_fv:
+                    new_opts, rec = launchopts.replace(cur_opts, {"env": [sgsr3.FRESH_VIEWS_ENV], "args": [], "cmd": False}, [sgsr3.FRESH_VIEWS_ENV])
+                else:
+                    new_opts = launchopts.remove(cur_opts, {"env": [sgsr3.FRESH_VIEWS_ENV], "args": [], "cmd": False})
+                if new_opts != cur_opts:
+                    self.s3.set_kit_options(appid, new_opts)
+                    res["reapplied"] = True
+        return res
+
+    async def set_fresh_views(self, appid, mode):
+        return await self._run(self._set_fresh_views, str(appid), str(mode))
+
+    def _set_ratio_override(self, appid, ratio):
+        return self.s3.set_ratio_override(str(appid), ratio)
+
+    async def set_ratio_override(self, appid, ratio):
+        return await self._run(self._set_ratio_override, str(appid), ratio)
 
     def _set_fast_grid(self, appid, grid):
         g = 0 if grid in (None, "", "0", 0, "auto") else int(grid)
@@ -1533,6 +1566,10 @@ class Plugin:
             self.s3.set_override(appid, exe=None, proxy_dll=None)
         if self.s3.get_nvidia_spoof(appid) != "auto":
             self.s3.set_nvidia_spoof(appid, "auto")
+        if hasattr(self.s3, "get_fresh_views") and self.s3.get_fresh_views(appid) != "auto":
+            self.s3.set_fresh_views(appid, "auto")
+        if hasattr(self.s3, "get_ratio_override") and self.s3.get_ratio_override(appid) != "game":
+            self.s3.set_ratio_override(appid, "game")
         if self.lat.read(appid) is not None or self.lat.wanted(appid).get("on"):
             self.lat.set(appid, False, "off", self.s3.scan(appid), appid in gameutil.running_appids())
         if isinstance(cur_launch, str):
@@ -1551,7 +1588,8 @@ class Plugin:
                          fg_anti_lag=None, fg_overlay=None, fg_latency=None,
                          fg_reflex=None, fg_crt_beam=None, fg_hud_auto=None, fg_hud_offset=None,
                          fg_hud_debug=None, fg_crop_4x3=None, fg_hw_pacing=None, compare=None,
-                         ac_auto_switch=None, sr_deblock=None, esports_bypass=None):
+                         ac_auto_switch=None, sr_deblock=None, esports_bypass=None,
+                         fg_depth_guide=None):
         if launch_options is None:
             raise RuntimeError(sgsr3.NOT_READ)
         nx = getattr(self, "npu_extra", None)
@@ -1586,6 +1624,7 @@ class Plugin:
             ac_auto_switch=ac_auto_switch,
             sr_deblock=sr_deblock,
             esports_bypass=esports_bypass,
+            fg_depth_guide=fg_depth_guide,
         )
         if isinstance(new_launch, str):
             self._launch_seen = {**getattr(self, "_launch_seen", {}), appid: new_launch}
@@ -1797,7 +1836,7 @@ class Plugin:
     async def apply_npu_waves(self, appid, launch_options, fg_reflex=None, fg_crt_beam=None,
                               fg_hud_auto=None, fg_hud_offset=None, fg_hud_debug=None,
                               fg_crop_4x3=None, fg_hw_pacing=None, compare=None, ac_auto_switch=None,
-                              sr_deblock=None, esports_bypass=None):
+                              sr_deblock=None, esports_bypass=None, fg_depth_guide=None):
         return await self._run(
             self._apply_npu_extra, str(appid), launch_options,
             None, None, None, None, None, None, None, None, None, None, None, None, None, None, None,
@@ -1812,6 +1851,7 @@ class Plugin:
             None if ac_auto_switch is None else bool(ac_auto_switch),
             None if sr_deblock is None else int(sr_deblock),
             None if esports_bypass is None else bool(esports_bypass),
+            None if fg_depth_guide is None else str(fg_depth_guide),
         )
 
     def _fix_conflict(self, appid, tokens, launch_options):

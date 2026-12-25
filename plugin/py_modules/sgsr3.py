@@ -297,6 +297,9 @@ def static_log_summary(path, since=0.0):
 
 DEFAULT_PROXY_DLL = "dxgi.dll"
 NVIDIA_SPOOF_MODES = ("auto", "on", "off")
+FRESH_VIEWS_MODES = ("auto", "on", "off")
+FRESH_VIEWS_ENV = "VELA_FSR4_FRESH_VIEWS=1"
+RATIO_OVERRIDES = ("game", "1.5", "1.7", "2.0", "2.25", "2.5", "3.0")
 # Exact proxy DLL names supported by OptiScaler's CheckWorkingMode() (dllmain.cpp).
 PROXY_DLLS = ("dxgi.dll", "version.dll", "winmm.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll", "d3d12.dll")
 # 0.16.0..0.16.2 offered dinput8.dll, which OptiScaler does not support: keep its token in OUR_TOKENS for clean removal.
@@ -1144,6 +1147,10 @@ def ini_values(opts):
         vals[("Spoofing", "Dxgi")] = "true"
     elif spoof_mode == "off":
         vals[("Spoofing", "Dxgi")] = "false"
+    ratio_ov = str(opts.get("ratio_override") or "game").strip()
+    if ratio_ov in RATIO_OVERRIDES and ratio_ov != "game":
+        vals[("UpscaleRatio", "UpscaleRatioOverrideEnabled")] = "true"
+        vals[("UpscaleRatio", "UpscaleRatioOverrideValue")] = ratio_ov
     if opts.get("log_file"):  # overlay setups: the log goes to the kit's folder, not into the game folder
         vals[("Log", "LogFileName")] = opts["log_file"]
     if opts.get("vela_live_path"):  # Heroic / copy-mode: pin live ini path so SteamAppId=0 never races on 0.ini
@@ -1835,19 +1842,29 @@ class Sgsr3:
                 norm_exe = resolved[2]
         return {"exe": norm_exe, "proxy_dll": norm_proxy}
 
+    def _preserve_override_fields(self, cur, entry):
+        if isinstance(cur, dict):
+            if cur.get("nvidia_spoof") in ("on", "off"):
+                entry["nvidia_spoof"] = cur["nvidia_spoof"]
+            if cur.get("fresh_views") in ("on", "off"):
+                entry["fresh_views"] = cur["fresh_views"]
+            rv = str(cur.get("ratio_override") or "").strip()
+            if rv in RATIO_OVERRIDES and rv != "game":
+                entry["ratio_override"] = rv
+        return entry
+
     def set_override(self, appid, exe=None, proxy_dll=None):
         """Persist per-game target .exe / proxy DLL override and invalidate scan caches."""
         appid = str(appid)
         norm = self.validate_override(appid, exe=exe, proxy_dll=proxy_dll)
         data = self._load_overrides()
-        prev_spoof = (data.get(appid) or {}).get("nvidia_spoof") if isinstance(data.get(appid), dict) else None
+        cur = data.get(appid) if isinstance(data.get(appid), dict) else {}
         entry = {}
         if norm["exe"]:
             entry["exe"] = norm["exe"]
         if norm["proxy_dll"]:
             entry["proxy_dll"] = norm["proxy_dll"]
-        if prev_spoof in ("on", "off"):
-            entry["nvidia_spoof"] = prev_spoof
+        self._preserve_override_fields(cur, entry)
         if entry:
             data[appid] = entry
         else:
@@ -1879,6 +1896,8 @@ class Sgsr3:
             entry["exe"] = cur["exe"]
         if cur.get("proxy_dll"):
             entry["proxy_dll"] = cur["proxy_dll"]
+        self._preserve_override_fields(cur, entry)
+        entry.pop("nvidia_spoof", None)
         if m in ("on", "off"):
             entry["nvidia_spoof"] = m
         if entry:
@@ -1897,6 +1916,89 @@ class Sgsr3:
             _atomic_write(os.path.join(d, "OptiScaler.ini"), ini.encode("utf-8"))
             return {"nvidia_spoof": m, "reapplied": True}
         return {"nvidia_spoof": m, "reapplied": False}
+
+    def get_fresh_views(self, appid):
+        """Per-game fresh Vulkan external views override ('auto', 'on', or 'off')."""
+        raw = self._load_overrides().get(str(appid))
+        if not isinstance(raw, dict):
+            return "auto"
+        m = str(raw.get("fresh_views") or "auto").strip().lower()
+        return m if m in FRESH_VIEWS_MODES else "auto"
+
+    def effective_fresh_views(self, appid):
+        m = self.get_fresh_views(appid)
+        if m == "on":
+            return True
+        if m == "off":
+            return False
+        return profiles.fresh_views(appid)
+
+    def set_fresh_views(self, appid, mode):
+        """Persist per-game fresh Vulkan external views ('auto'|'on'|'off'). Takes effect on next game start."""
+        appid = str(appid)
+        m = str(mode or "auto").strip().lower()
+        if m not in FRESH_VIEWS_MODES:
+            raise ValueError(f"unsupported fresh_views mode {mode}")
+        data = self._load_overrides()
+        cur = data.get(appid) if isinstance(data.get(appid), dict) else {}
+        entry = {}
+        if cur.get("exe"):
+            entry["exe"] = cur["exe"]
+        if cur.get("proxy_dll"):
+            entry["proxy_dll"] = cur["proxy_dll"]
+        self._preserve_override_fields(cur, entry)
+        entry.pop("fresh_views", None)
+        if m in ("on", "off"):
+            entry["fresh_views"] = m
+        if entry:
+            data[appid] = entry
+        else:
+            data.pop(appid, None)
+        self._save_overrides()
+        self._stamps.pop(appid, None)
+        return {"fresh_views": m, "effective": self.effective_fresh_views(appid)}
+
+    def get_ratio_override(self, appid):
+        """Per-game UpscaleRatio override ('game' | '1.5' | '1.7' | '2.0' | '2.25' | '2.5' | '3.0')."""
+        raw = self._load_overrides().get(str(appid))
+        if not isinstance(raw, dict):
+            return "game"
+        rv = str(raw.get("ratio_override") or "game").strip()
+        return rv if rv in RATIO_OVERRIDES else "game"
+
+    def set_ratio_override(self, appid, ratio):
+        """Persist per-game UpscaleRatio override and rewrite OptiScaler.ini if installed."""
+        appid = str(appid)
+        rv = "game" if ratio in (None, "", "auto", "game") else str(ratio).strip()
+        if rv not in RATIO_OVERRIDES:
+            raise ValueError(f"unsupported ratio_override {ratio}")
+        data = self._load_overrides()
+        cur = data.get(appid) if isinstance(data.get(appid), dict) else {}
+        entry = {}
+        if cur.get("exe"):
+            entry["exe"] = cur["exe"]
+        if cur.get("proxy_dll"):
+            entry["proxy_dll"] = cur["proxy_dll"]
+        self._preserve_override_fields(cur, entry)
+        entry.pop("ratio_override", None)
+        if rv != "game":
+            entry["ratio_override"] = rv
+        if entry:
+            data[appid] = entry
+        else:
+            data.pop(appid, None)
+        self._save_overrides()
+        self._stamps.pop(appid, None)
+
+        sc = self.scan(appid)
+        d = self.where(appid, sc)
+        st = self.read_state(d) if d else None
+        if (st is not None and st.get("kind", "optiscaler") != "static_fsr2"
+                and not profiles.static_fsr2(appid) and os.path.isdir(d)):
+            ini = self._ini_text(sc, st.get("opts") or DEFAULT_OPTS, d)
+            _atomic_write(os.path.join(d, "OptiScaler.ini"), ini.encode("utf-8"))
+            return {"ratio_override": rv, "reapplied": True}
+        return {"ratio_override": rv, "reapplied": False}
 
     # -- what is where
 
@@ -2663,6 +2765,7 @@ class Sgsr3:
         with open(os.path.join(self.assets, "OptiScaler.ini"), encoding="utf-8", newline="") as f:
             return make_ini(f.read(), {**opts, "appid": sc["appid"], "exe": sc.get("exe"), "inputs": sc.get("inputs"),
                                        "nvidia_spoof": opts.get("nvidia_spoof") or self.get_nvidia_spoof(sc["appid"]),
+                                       "ratio_override": opts.get("ratio_override") or self.get_ratio_override(sc["appid"]),
                                        "fsr_pattern": fsr_pattern(sc),
                                        "fsr4_driver": self.fsr4_driver(),
                                        "live_model": live_model(sc["appid"]), **extra})
@@ -2806,6 +2909,9 @@ class Sgsr3:
             "proxy_override": None if kit["static"] else ov.get("proxy_dll"),
             "proxy_options": [DEFAULT_PROXY_DLL] if kit["static"] else list(PROXY_DLLS),
             "nvidia_spoof": "auto" if kit["static"] else self.get_nvidia_spoof(sc["appid"]),
+            "fresh_views": self.get_fresh_views(sc["appid"]),
+            "fresh_views_effective": self.effective_fresh_views(sc["appid"]),
+            "ratio_override": "game" if kit["static"] else self.get_ratio_override(sc["appid"]),
             "candidates": sc.get("candidates") or [],
             "static_fsr2": bool(kit["static"]),
         }
@@ -2931,10 +3037,11 @@ class Sgsr3:
             # "game" ratio: the fork takes amax from the real sizes itself
             amax = [f"OPTI_SGSR3_AMAX={amax_str(clean['ratio'])}"] \
                 if AMAX_BY_RATIO and clean["algo"] == "student" and clean["ratio"] != "game" else []
+            fv_env = [FRESH_VIEWS_ENV] if self.effective_fresh_views(appid) and FRESH_VIEWS_ENV not in profiles.env_tokens(appid) else []
             # NONSTEAM: no -dx12 for a launcher's game: arguments after %command% go to the launcher, not to the game
             new_launch, rec = launch_build(launch_options, rec, clean["algo"],
                                            sc["engine"] == "Unreal" and not sc.get("launcher"),
-                                           profiles.env_tokens(appid) + amax +
+                                           profiles.env_tokens(appid) + fv_env + amax +
                                            (smooth_env(clean["smooth"]) if clean["algo"] == "v1f" else []),
                                            bool(self.api_args(appid)),
                                            proxy_dll=proxy)

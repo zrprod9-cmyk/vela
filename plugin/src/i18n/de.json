@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "Anti-Cheat erkannt ({ac}). Nur für Offline-Einzelspieler mit deaktiviertem Anti-Cheat aktivieren. Online droht ein Bann.",
   "sys.selfcheckBypass": "NPU-Selbsttest umgehen (Exp.)",
   "sys.selfcheckBypassDesc": "Aktiviert die NPU auch nach fehlgeschlagenem Selbsttest. Sicher ausprobierbar: bei Fehlern ausschalten oder zurück zur GPU.",
-  "sys.npuSelfcheckBypassNote": "NPU-Selbsttest wird umgangen. Bei Bildfehlern oder Abstürzen unten wieder ausschalten, um zur automatischen GPU-Ausweichoption zurückzukehren."
+  "sys.npuSelfcheckBypassNote": "NPU-Selbsttest wird umgangen. Bei Bildfehlern oder Abstürzen unten wieder ausschalten, um zur automatischen GPU-Ausweichoption zurückzukehren.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "Scharf · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "Ausgewogen · 1440p+",
+  "npu_extra.sr.deblock.4": "Auto",
+  "target.freshViews": "Frische Bildansichten",
+  "target.freshViewsHint": "Hilft bei Spielen mit Flackern oder Abstürzen nach schnellem Auflösungswechsel (z. B. RE Requiem oder PRAGMATA); gilt ab dem nächsten Start.",
+  "target.ratioOverride": "Render-Skalierung",
+  "target.ratioGame": "Spiel",
+  "target.ratioOverrideHint": "Überschreibt den Skalierungsfaktor des Spiels für mehr Schärfe oder FPS; gilt ab dem nächsten Start.",
+  "npu_extra.fg.depthGuide": "Tiefengeführtes FrameGen",
+  "npu_extra.fg.depthGuideHint": "Nutzt Szenentiefe, sofern verfügbar, für sauberere feine Objekte bei schneller Bewegung · live",
+  "npu_extra.sr.edgeAaDesc": "Glättet Treppeneffekte · aus ist schärfer und schneller"
 }

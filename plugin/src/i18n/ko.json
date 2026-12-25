@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "안티치트 감지됨 ({ac}). 안티치트를 끈 오프라인 싱글플레이에서만 켜세요. 온라인 사용 시 제재 위험이 있습니다.",
   "sys.selfcheckBypass": "NPU 자가 진단 건너뛰기 (실험)",
   "sys.selfcheckBypassDesc": "시작 진단에 실패해도 NPU를 강제로 켭니다. 안전하게 시험할 수 있으며 이상이 있으면 끄고 GPU로 돌아가세요.",
-  "sys.npuSelfcheckBypassNote": "NPU 자가 진단을 건너뛰고 있습니다. 화면 깨짐이나 불안정함이 보이면 아래에서 끄고 GPU 자동 전환으로 돌아가세요."
+  "sys.npuSelfcheckBypassNote": "NPU 자가 진단을 건너뛰고 있습니다. 화면 깨짐이나 불안정함이 보이면 아래에서 끄고 GPU 자동 전환으로 돌아가세요.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "선명 · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "균형 · 1440p+",
+  "npu_extra.sr.deblock.4": "자동",
+  "target.freshViews": "이미지 뷰 새로 만들기",
+  "target.freshViewsHint": "해상도가 빠르게 바뀔 때 깜빡이거나 꺼지는 게임(RE Requiem, PRAGMATA 등)에 도움이 됩니다. 다음 실행 시 적용됩니다.",
+  "target.ratioOverride": "렌더 배율 재정의",
+  "target.ratioGame": "게임",
+  "target.ratioOverrideHint": "선명도 또는 FPS를 위해 게임의 업스케일 배율을 덮어씁니다. 다음 실행 시 적용됩니다.",
+  "npu_extra.fg.depthGuide": "깊이 기반 프레임 생성",
+  "npu_extra.fg.depthGuideHint": "깊이 정보를 쓸 수 있을 때 빠른 움직임에서도 얇은 물체를 더 깔끔하게 유지합니다 · 실시간",
+  "npu_extra.sr.edgeAaDesc": "계단 현상 완화 · 끄면 더 선명하고 빠름"
 }

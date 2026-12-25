@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "Antitrampas detectado ({ac}). Actívalo solo sin conexión y con el antitrampas desactivado. Usarlo en línea puede causar un baneo.",
   "sys.selfcheckBypass": "Omitir prueba de NPU (Exp.)",
   "sys.selfcheckBypassDesc": "Fuerza la NPU aunque falle la prueba inicial. Seguro de probar: si hay fallos, desactívalo para volver a la GPU.",
-  "sys.npuSelfcheckBypassNote": "Se omitió la prueba inicial de la NPU. Si ves fallos visuales o inestabilidad, desactívalo abajo para volver a la GPU."
+  "sys.npuSelfcheckBypassNote": "Se omitió la prueba inicial de la NPU. Si ves fallos visuales o inestabilidad, desactívalo abajo para volver a la GPU.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "Nítido · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "Equilibrado · 1440p+",
+  "npu_extra.sr.deblock.4": "Auto",
+  "target.freshViews": "Vistas de imagen nuevas",
+  "target.freshViewsHint": "Ayuda en juegos con parpadeos o cierres al cambiar rápido de resolución (como RE Requiem o PRAGMATA); se aplica en el próximo inicio.",
+  "target.ratioOverride": "Escala de renderizado",
+  "target.ratioGame": "Juego",
+  "target.ratioOverrideHint": "Anula el factor de escala del juego para mayor nitidez o FPS; se aplica en el próximo inicio.",
+  "npu_extra.fg.depthGuide": "FrameGen guiado por profundidad",
+  "npu_extra.fg.depthGuideHint": "Usa la profundidad de la escena cuando está disponible para mantener limpios los objetos finos en movimiento · en vivo",
+  "npu_extra.sr.edgeAaDesc": "Suaviza dientes de sierra · apagado es más nítido y rápido"
 }

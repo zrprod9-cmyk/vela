@@ -131,15 +131,16 @@ inline int u15_setting() { const char* e = std::getenv("VELA_FAST_UP15"); int m 
     if (!e || !*e) m = live_int("fastup15=") == 0 ? 0 : 3;
     if ((m == 1 || m == 2) && fast_setting() != 2) m = 0;
     return m; }
-// Generalized fractional-grid FSR 4 Fast: VELA_FAST_GRID=810|720|648|540 (or live key fastgrid=810|720|648|540)
-// Routes 1080p Fast to shipped graphs nf4_k1h_405 (1440x810), nf4_k1h_360 (1280x720), or nf4_k1h_324 (1152x648) + u15c_v3,
-// and 720p..900p Fast to nf4_k1h_270 (960x540) + u15c_v3!
+// Generalized fractional-grid FSR 4 Fast: VELA_FAST_GRID=1080|900|810|720|648|540 (or live key fastgrid=...)
+// Routes any output resolution (up to 4K via u15c_v3) to a shipped <=1080p NPU graph:
+// 1920x1080 (nf4_k1h), 1600x900 (nf4_k1h_450), 1440x810 (nf4_k1h_405), 1280x720 (nf4_k1h_360),
+// 1152x648 (nf4_k1h_324), or 960x540 (nf4_k1h_270).
 inline int fast_grid_setting() {
     const int lv = live_int("fastgrid=");
-    if (lv == 810 || lv == 720 || lv == 648 || lv == 540 || lv == 0) return lv;
+    if (lv == 1080 || lv == 900 || lv == 810 || lv == 720 || lv == 648 || lv == 540 || lv == 0) return lv;
     const char* e = std::getenv("VELA_FAST_GRID");
     int g = (e && *e) ? std::atoi(e) : 0;
-    return (g == 810 || g == 720 || g == 648 || g == 540) ? g : 0;
+    return (g == 1080 || g == 900 || g == 810 || g == 720 || g == 648 || g == 540) ? g : 0;
 }
 inline float u15_rcas_setting() {
     const char* e = std::getenv("VELA_U15_RCAS");

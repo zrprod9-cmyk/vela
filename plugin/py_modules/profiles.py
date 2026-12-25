@@ -139,6 +139,11 @@ PROFILES = {
     # SILENT HILL f (UE5, DX12): the first downsample draw after FSR 4 loses bindings without
     # the game's graphics root signature, causing full-screen brightness flicker.
     "2947440": {"name": "SILENT HILL f", "ini": {("Hotfix", "RestoreGraphicSignature"): "true"}},
+    # Resident Evil Requiem / Demo (RE Engine, DX12): fresh external Vulkan views avoid
+    # stale image views when the engine reuses resource handles across transitions (VELA-KEN6TV).
+    "4459100": {"name": "Resident Evil Requiem", "fresh_views": True, "ini": {("Spoofing", "Dxgi"): "false"}},
+    # PRAGMATA (RE Engine, DX12): same handle-reuse class as RE Requiem (VELA-8748MF).
+    "3357650": {"name": "PRAGMATA", "fresh_views": True, "ini": {("Spoofing", "Dxgi"): "false"}},
 }
 
 
@@ -164,6 +169,10 @@ EXES = {
     "playrdr2.exe": "1174180",
     "enshrouded.exe": "1203620",
     "shf-win64-shipping.exe": "2947440",
+    "re9demo.exe": "4459100",
+    "re9.exe": "4459100",
+    "pragmata.exe": "3357650",
+    "pragmata_demo.exe": "3357650",
 }
 _SHORTCUTS = {}  # shortcut appid -> the Steam appid whose profile it uses (set by every scan of the shortcut)
 
@@ -226,6 +235,11 @@ def proxy_dll(appid):
     """The profile's preferred OptiScaler proxy DLL (for games that load dxgi.dll too late), or None."""
     p = (profile(appid) or {}).get("proxy_dll")
     return p if isinstance(p, str) and p else None
+
+
+def fresh_views(appid):
+    """True when the profile opts into VELA_FSR4_FRESH_VIEWS=1 for handle-reuse safety (RE Engine, etc.)."""
+    return bool((profile(appid) or {}).get("fresh_views"))
 
 
 def game_cfg(appid):

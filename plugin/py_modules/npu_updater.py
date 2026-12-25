@@ -821,6 +821,14 @@ class NpuUpdater:
             self._finish(state, error, exit_code, error_code=error_code, rolled_back=rolled_back)
 
         try:
+            try:
+                self._run_cmd(
+                    ["systemctl", "--user", "stop", "vela-npu.service"],
+                    capture_output=True, text=True, timeout=10,
+                    env=_clean_subproc_env(user_systemd=True),
+                )
+            except Exception:
+                pass
             if pwless:
                 cmd = ["sudo", "-n", self._helper_path]
                 proc = subprocess.Popen(
@@ -996,7 +1004,7 @@ class NpuUpdater:
             "Restart=on-failure\n"
             "RestartSec=3\n"
             "RestartPreventExitStatus=2 4\n"
-            "TimeoutStartSec=40\n"
+            "TimeoutStartSec=180\n"
             "TimeoutStopSec=5\n"
             "KillMode=mixed\n"
             "\n"
@@ -1128,6 +1136,23 @@ class NpuUpdater:
 
             _emit("== 3. extracting user NPU package")
             self._run_cmd(["systemctl", "--user", "stop", "vela-npu.service"], capture_output=True, text=True, timeout=20, env=env)
+            for _ in range(4):
+                try:
+                    r_act = self._run_cmd(
+                        ["systemctl", "--user", "is-active", "vela-npu.service"],
+                        capture_output=True, text=True, timeout=5, env=env,
+                    )
+                    st_act = (r_act.stdout or "").strip()
+                    if st_act not in ("active", "deactivating", "reloading"):
+                        break
+                except Exception:
+                    break
+                time.sleep(1)
+            else:
+                try:
+                    self._run_cmd(["systemctl", "--user", "kill", "-s", "SIGKILL", "vela-npu.service"], capture_output=True, text=True, timeout=5, env=env)
+                except Exception:
+                    pass
             parent = os.path.dirname(os.path.normpath(self._user_dir))
             os.makedirs(parent, exist_ok=True)
             extract_dir = self._user_dir + ".new"
@@ -1186,7 +1211,7 @@ class NpuUpdater:
             r_rel = self._run_cmd(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True, timeout=20, env=env)
             if r_rel.returncode != 0:
                 raise RuntimeError(f"daemon_reload_failed:{(r_rel.stderr or '').strip()[:160]}")
-            r_en = self._run_cmd(["systemctl", "--user", "enable", "--now", "vela-npu.service"], capture_output=True, text=True, timeout=45, env=env)
+            r_en = self._run_cmd(["systemctl", "--user", "enable", "--now", "vela-npu.service"], capture_output=True, text=True, timeout=180, env=env)
             npu_off = False
             if r_en.returncode != 0:
                 r_st = self._run_cmd(
@@ -1205,7 +1230,7 @@ class NpuUpdater:
                 chk_env = {**env, "LD_LIBRARY_PATH": os.path.join(self._user_dir, "lib")}
                 r_chk = self._run_cmd(
                     [checker, "--name", "fsr4npud_nf4_k1h", "--runs", "5"],
-                    capture_output=True, text=True, timeout=60, env=chk_env,
+                    capture_output=True, text=True, timeout=120, env=chk_env,
                 )
                 for ln in (r_chk.stdout or "").splitlines():
                     if ln.strip():

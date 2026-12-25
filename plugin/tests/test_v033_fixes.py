@@ -174,11 +174,13 @@ assert '"qcom,eliza"' in soc_h and 'return "733";' in soc_h
 assert 'case 733:' in soc_h
 
 inst = open(os.path.join(REPO, "npu", "install-vela-npu.sh"), encoding="utf-8").read()
-assert re.search(r'^VER=45$', inst, re.M), "install-vela-npu.sh must be VER=45"
-assert re.search(r'^TAG=v0\.33\.0$', inst, re.M), "install-vela-npu.sh must be TAG=v0.33.0"
-sha45_path = os.path.join(REPO, "npu", "vela-npu-sysext-45.raw.sha256")
-if os.path.isfile(sha45_path):
-    want_sha = open(sha45_path, encoding="utf-8").read().split()[0]
+m_ver = re.search(r'^VER=(\d+)$', inst, re.M)
+assert m_ver and int(m_ver.group(1)) >= 45, "install-vela-npu.sh must be VER>=45"
+ver_num = int(m_ver.group(1))
+assert re.search(r'^TAG=v\d+\.\d+\.\d+$', inst, re.M), "install-vela-npu.sh must have a valid release TAG"
+sha_path = os.path.join(REPO, "npu", f"vela-npu-sysext-{ver_num}.raw.sha256")
+if os.path.isfile(sha_path):
+    want_sha = open(sha_path, encoding="utf-8").read().split()[0]
     m_sha = re.search(r'^IMAGE_SHA256=([0-9a-f]{64})$', inst, re.M)
     assert m_sha and m_sha.group(1) == want_sha, (m_sha.group(1) if m_sha else None, want_sha)
 

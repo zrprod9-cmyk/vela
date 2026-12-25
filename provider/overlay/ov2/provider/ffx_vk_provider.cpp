@@ -649,7 +649,9 @@ static ffxReturnCode_t createContextImpl(
             // Vela 0.8.14: ultraperf is no longer excluded here: the network (P or UP) is chosen per dispatch (fv::g_net_up) and
             // fv_npu.hpp turns the NPU on only where a graph exists for (network, output); else "fallback size", GPU path
             (void)max_preset;
-            const bool fit=create->maxUpscaleSize.width<=1920 && create->maxUpscaleSize.height<=1080;
+            const bool allow_u15_hires = fv::fast_setting() != 0 && fv::u15_setting() >= 3 &&
+                create->maxUpscaleSize.width <= 3840 && create->maxUpscaleSize.height <= 2160;
+            const bool fit = (create->maxUpscaleSize.width <= 1920 && create->maxUpscaleSize.height <= 1080) || allow_u15_hires;
             fv::g_request=provider->lite_npu && fit ? 2u : 0u;
             if(provider->lite_npu && !fit) provider_message(*provider,FFX_API_MESSAGE_TYPE_WARNING,"Vela NPU: fallback size "+
                 std::to_string(create->maxRenderSize.width)+"x"+std::to_string(create->maxRenderSize.height)+"->"+
@@ -804,28 +806,50 @@ static ffxReturnCode_t dispatchImpl(
     const auto rw=d.renderSize.width,rh=d.renderSize.height;
     const auto gow=d.upscaleSize.width ? d.upscaleSize.width : provider->maxUpscaleSize.width;
     const auto goh=d.upscaleSize.height ? d.upscaleSize.height : provider->maxUpscaleSize.height;
-    // Fast + VELA_FAST_UP15 / VELA_FAST_GRID=810|720|648|540:
-    //   - VELA_FAST_GRID=810|720|648 runs 1080p Fast on a fractional neural grid (1440x810 nf4_k1h_405, 1280x720 nf4_k1h_360, or 1152x648 nf4_k1h_324) + u15c_v3!
-    //   - VELA_FAST_GRID=540 runs 720p..900p Fast on a 960x540 neural grid (nf4_k1h_270) + u15c_v3!
-    //   - Default (VELA_FAST_GRID unset): a >=2.5x request (1080p UP/DRS) runs the FSR 4 core as Performance at 2/3 output (720p) + u15c_v3!
+    // Fast + VELA_FAST_UP15 / VELA_FAST_GRID=1080|900|810|720|648|540:
+    //   - Explicit fastgrid routes any output up to 3840x2160 onto a shipped <=1080p neural grid + u15c_v3!
+    //   - Auto-grid (fastgrid unset) routes non-bucket outputs (e.g. 1280x960, 1920x1200, 1366x768, 2560x1440)
+    //     onto the largest shipped NPU grid that fits both render and output dimensions + u15c_v3!
+    //   - Default 1080p/900p UP/DRS (>=2.5x) runs Performance at 2/3 output (720p/540p) + u15c_v3!
     if(provider->u15_mode<0) { provider->u15_mode=provider->version==kVersion411Id && fv::fast_setting() ? fv::u15_setting() : 0;
-        if(provider->u15_mode) provider_message(*provider,FFX_API_MESSAGE_TYPE_WARNING,std::string(provider->u15_mode>=3 ? "Fast fractional-grid: separate direct-log pass (VELA_FAST_GRID=810|720|648|540 or 3x UP->720p; off: fastup15=0 / VELA_FAST_UP15=0), mode " : "Fast 1.5x: Fast UP as P720 + fused 1.5x K2, mode ")+std::to_string(provider->u15_mode)); }
+        if(provider->u15_mode) provider_message(*provider,FFX_API_MESSAGE_TYPE_WARNING,std::string(provider->u15_mode>=3 ? "Fast fractional-grid: separate direct-log pass (VELA_FAST_GRID=1080|900|810|720|648|540, auto non-bucket, or 3x UP->720p; off: fastup15=0 / VELA_FAST_UP15=0), mode " : "Fast 1.5x: Fast UP as P720 + fused 1.5x K2, mode ")+std::to_string(provider->u15_mode)); }
     const int fast_grid = (provider->version == kVersion411Id && fv::fast_setting() && provider->u15_mode >= 3) ? fv::fast_grid_setting() : 0;
-    const uint32_t fg_w = fast_grid == 810 ? 1440u : fast_grid == 720 ? 1280u : fast_grid == 648 ? 1152u : fast_grid == 540 ? 960u : 0u;
-    const uint32_t fg_h = fast_grid == 810 ? 810u  : fast_grid == 720 ? 720u  : fast_grid == 648 ? 648u  : fast_grid == 540 ? 540u : 0u;
-    const bool fg_out_ok = (fast_grid == 540)
-        ? (goh >= 720u && goh <= 900u && gow > fg_w && goh > fg_h)
-        : (gow == 1920u && goh == 1080u);
+    const uint32_t fg_w = fast_grid == 1080 ? 1920u : fast_grid == 900 ? 1600u : fast_grid == 810 ? 1440u : fast_grid == 720 ? 1280u : fast_grid == 648 ? 1152u : fast_grid == 540 ? 960u : 0u;
+    const uint32_t fg_h = fast_grid == 1080 ? 1080u : fast_grid == 900 ? 900u  : fast_grid == 810 ? 810u  : fast_grid == 720 ? 720u  : fast_grid == 648 ? 648u  : fast_grid == 540 ? 540u : 0u;
+    const bool fg_out_ok = fg_w != 0u && gow <= 3840u && goh <= 2160u &&
+                           fg_w <= gow && fg_h <= goh && (fg_w < gow || fg_h < goh);
     const bool u15_grid = fg_w != 0u && fg_out_ok && gow == provider->maxUpscaleSize.width && goh == provider->maxUpscaleSize.height && rw <= fg_w && rh <= fg_h;
-    const bool u15_up900 = !u15_grid && provider->u15_mode > 0 && gow == 1600u && goh == 900u &&
+    const bool is_exact_bucket =
+        (gow == 1920u && goh == 1080u) || (gow == 1600u && goh == 904u) ||
+        (gow == 1600u && goh == 900u)  || (gow == 1440u && goh == 810u) ||
+        (gow == 1280u && goh == 800u)  || (gow == 1280u && goh == 720u) ||
+        (gow == 1152u && goh == 648u)  || (gow == 960u  && goh == 540u);
+    uint32_t ag_w = 0u, ag_h = 0u;
+    if (!u15_grid && fast_grid == 0 && provider->version == kVersion411Id && fv::fast_setting() && provider->u15_mode >= 3 &&
+        !is_exact_bucket && gow <= 3840u && goh <= 2160u &&
+        gow == provider->maxUpscaleSize.width && goh == provider->maxUpscaleSize.height &&
+        rw <= 1920u && rh <= 1080u) {
+        static constexpr std::pair<uint32_t, uint32_t> kAutoGrids[] = {
+            {1920u, 1080u}, {1600u, 900u}, {1440u, 810u}, {1280u, 800u},
+            {1280u, 720u},  {1152u, 648u}, {960u, 540u},
+        };
+        for (const auto& g : kAutoGrids) {
+            if (g.first <= gow && g.second <= goh && rw <= g.first && rh <= g.second) {
+                ag_w = g.first; ag_h = g.second;
+                break;
+            }
+        }
+    }
+    const bool u15_auto = (ag_w != 0u);
+    const bool u15_up900 = !u15_grid && !u15_auto && provider->u15_mode > 0 && gow == 1600u && goh == 900u &&
                            rw <= 960u && rh <= 540u && gow * 2u >= 5u * rw && goh * 2u >= 5u * rh &&
                            gow == provider->maxUpscaleSize.width && goh == provider->maxUpscaleSize.height;
-    const bool u15_up   = !u15_grid && !u15_up900 && provider->u15_mode > 0 && (gow % 3u == 0u) && (goh % 3u == 0u) &&
+    const bool u15_up   = !u15_grid && !u15_auto && !u15_up900 && provider->u15_mode > 0 && (gow % 3u == 0u) && (goh % 3u == 0u) &&
                           gow * 2u >= 5u * rw && goh * 2u >= 5u * rh &&
                           gow == provider->maxUpscaleSize.width && goh == provider->maxUpscaleSize.height;
-    const bool u15 = u15_grid || u15_up || u15_up900;
-    const auto ow = u15_grid ? fg_w : (u15_up900 ? 960u : (u15_up ? (gow / 3u) * 2u : gow));
-    const auto oh = u15_grid ? fg_h : (u15_up900 ? 540u : (u15_up ? (goh / 3u) * 2u : goh));
+    const bool u15 = u15_grid || u15_auto || u15_up || u15_up900;
+    const auto ow = u15_grid ? fg_w : (u15_auto ? ag_w : (u15_up900 ? 960u : (u15_up ? (gow / 3u) * 2u : gow)));
+    const auto oh = u15_grid ? fg_h : (u15_auto ? ag_h : (u15_up900 ? 540u : (u15_up ? (goh / 3u) * 2u : goh)));
     const uint32_t capw = u15 ? ow : provider->maxUpscaleSize.width, caph = u15 ? oh : provider->maxUpscaleSize.height;
     const auto reject = [provider](const char* reason) {
         provider_message(*provider,FFX_API_MESSAGE_TYPE_ERROR,
@@ -1005,7 +1029,7 @@ static ffxReturnCode_t dispatchImpl(
         // while keeping report_preset for FSR4VK_QUERY_DESC_TYPE_ACTIVE_PRESET and 16-frame LRU eviction for inactive cores.
         const std::string model_preset = (provider->version == kVersion411Id && selected_preset != "ultraperf")
             ? std::string("performance") : selected_preset;
-        const std::string core_suffix = u15 ? (oh == 720u && !u15_grid ? "/u15" : ("/u" + std::to_string(oh))) : std::string();
+        const std::string core_suffix = u15 ? (oh == 720u && !u15_grid && !u15_auto ? "/u15" : ("/u" + std::to_string(oh))) : std::string();
         const std::string core_key = model_preset + core_suffix;
         const std::string report_preset = selected_preset + core_suffix;
         auto* core=provider->active_core_key==core_key ? provider->active_core : nullptr;
@@ -1055,7 +1079,7 @@ static ffxReturnCode_t dispatchImpl(
                        " exposure="+((provider->flags & FFX_UPSCALE_ENABLE_AUTO_EXPOSURE) ? "auto" : "external"));
             stage="model/pipeline creation";
             const auto build_started=std::chrono::steady_clock::now();
-            const auto bucket=provider->maxUpscaleSize.width>1920 || provider->maxUpscaleSize.height>1080 ? "2160" : "1080";
+            const auto bucket=(capw>1920 || caph>1080) ? "2160" : "1080";
             const auto bundle=provider->assets/"general"/bucket/model_preset;
             fv::g_u15=u15 ? provider->u15_mode : 0;   // Read by the QualityContext constructor (K2 choice)
             fv::g_hdr=((provider->flags & FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE)!=0 || color_space==fsr4core::ColorSpace::Pq) ? 1 : 0;
@@ -1063,7 +1087,8 @@ static ffxReturnCode_t dispatchImpl(
             auto created=std::make_unique<fsr4core::QualityContext>(provider->physicalDevice,provider->device,
                 bundle,bundle/"initializers.bin",bundle/"weights.bin",true,
                 provider->getDeviceProcAddr,
-                provider->maxRenderSize.width,provider->maxRenderSize.height,
+                u15 ? std::min(provider->maxRenderSize.width, capw) : provider->maxRenderSize.width,
+                u15 ? std::min(provider->maxRenderSize.height, caph) : provider->maxRenderSize.height,
                 capw,caph,
                 provider->apiVersion,
                 (provider->flags & FFX_UPSCALE_ENABLE_AUTO_EXPOSURE)==0,provider->version==kVersion411Id,

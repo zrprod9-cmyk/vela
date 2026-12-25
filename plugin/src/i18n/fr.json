@@ -280,7 +280,7 @@
   "npu_extra.sr.sharp.1": "Faible",
   "npu_extra.sr.sharp.2": "Moy.",
   "npu_extra.sr.sharp.3": "Forte",
-  "npu_extra.sr.edgeAa": "Lissage des bords",
+  "npu_extra.sr.edgeAa": "Lissage des contours",
   "npu_extra.sr.edgeAa.0": "Off",
   "npu_extra.sr.edgeAa.1": "Pre-AA",
   "npu_extra.sr.edgeAa.2": "Pre + Post",
@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "Anti-triche détecté ({ac}). Activez uniquement hors ligne avec anti-triche désactivé. Risque de bannissement en ligne.",
   "sys.selfcheckBypass": "Ignorer le test NPU (Exp.)",
   "sys.selfcheckBypassDesc": "Force le NPU même si le test initial a échoué. Sans risque : en cas d’anomalie, désactivez-le pour revenir au GPU.",
-  "sys.npuSelfcheckBypassNote": "Le test initial du NPU est ignoré. En cas de bugs visuels ou d’instabilité, désactivez cette option pour revenir au GPU."
+  "sys.npuSelfcheckBypassNote": "Le test initial du NPU est ignoré. En cas de bugs visuels ou d’instabilité, désactivez cette option pour revenir au GPU.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "Net · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "Équilibré · 1440p+",
+  "npu_extra.sr.deblock.4": "Auto",
+  "target.freshViews": "Nouvelles vues d'image",
+  "target.freshViewsHint": "Aide les jeux qui scintillent ou plantent lors d'un changement rapide de résolution (comme RE Requiem ou PRAGMATA); actif au prochain lancement.",
+  "target.ratioOverride": "Échelle de rendu",
+  "target.ratioGame": "Jeu",
+  "target.ratioOverrideHint": "Remplace le ratio de mise à l'échelle du jeu pour plus de netteté ou de FPS; actif au prochain lancement.",
+  "npu_extra.fg.depthGuide": "FrameGen guidé par profondeur",
+  "npu_extra.fg.depthGuideHint": "Utilise la profondeur de scène si disponible pour garder les objets fins plus propres en mouvement · direct",
+  "npu_extra.sr.edgeAaDesc": "Adoucit les bords crénelés · désactivé = plus net et rapide"
 }

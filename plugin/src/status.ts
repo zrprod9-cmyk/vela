@@ -40,6 +40,9 @@ export type TargetInfo = {
   proxy_override: string | null;
   proxy_options: string[];
   nvidia_spoof?: "auto" | "on" | "off";
+  fresh_views?: "auto" | "on" | "off";
+  fresh_views_effective?: boolean;
+  ratio_override?: string;
   candidates: TargetCandidate[];
   static_fsr2: boolean;
 };
@@ -57,6 +60,7 @@ export type NpuExtraBrief = {
   fg_reflex?: boolean;
   fg_crt_beam?: boolean;
   fg_hud_auto?: boolean;
+  fg_depth_guide?: "off" | "on" | "auto";
   compare?: number;
   ac_auto_switch?: boolean;
   intent_preset?: string;

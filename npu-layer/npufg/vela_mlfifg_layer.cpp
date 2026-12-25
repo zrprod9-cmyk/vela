@@ -857,6 +857,7 @@ struct FgSwapState {
   int liveFgQuality = -1; // -1 = env/default (Quality/RIFE), 0 = fast, 1 = quality, 2 = ultra, 3 = ultrafast/stacked
   int activeLiveFgQuality = -1;
   int appliedHiprio = -1;
+  std::atomic<int> wantHiprio{-1};
   VelaClockworkShm* cw = nullptr;
   bool activeFused4x = false;
   bool activeStacked224 = false;
@@ -873,7 +874,14 @@ struct FgSwapState {
   bool gm0RifeDeferred = false;
   uint32_t gm0LowFpsStreak = 0;
   int npuConsecFails = 0;
+  int npuSessionFaults = 0;
+  double npuLastFaultMs = 0.0;
+  double npuHealthySinceMs = 0.0;
+  bool npuFaultLatched = false;
+  double stackedWantSinceMs = 0.0;
+  double lastStackedSwapMs = 0.0;
   std::atomic<bool> npuReconnectNeeded{false};
+  std::atomic<bool> npuCancelWait{false};
 
   /* Hold-and-Present zero-copy real frame + Non-blocking T/2 (2x) or T/3+2T/3 (3x) Frame Pacer */
   bool useHeldReal = false;
@@ -1178,6 +1186,8 @@ struct FgSwapState {
   bool loggedFirstDepthGuide = false;
   bool loggedFirstHudMatte = false;
   bool depthGuideEnabled = false;
+  int depthGuideMode = 0; // 0 = off, 1 = on, 2 = auto
+  int sceneClass = 0; // 0=unknown, 1=static, 2=low_motion, 3=combat_3d, 4=pan_fast, 5=dark_cut
   bool panEstEnabled = true;
   bool hudMatteEnabled = true;
   bool gameMvOverRife = false;
@@ -1345,7 +1355,7 @@ struct FgSwapState {
   off_t liveSize = -1;
   double liveLastCheckMs = 0.0;
   double retryAfterMs = 0.0;
-  double retryBackoffMs = 2000.0;
+  double retryBackoffMs = 3000.0;
 
   /* Stage-1 Input Lag Reduction: closed-loop Reflex-style GPU-queue JIT pacer (firstSubmitMs -> trueGpuCushionMs) */
   bool lowLatJit = true;
@@ -2808,45 +2818,56 @@ static void schedulePacedPair(FgSwapState* s, uint32_t imgIdx1, VkSemaphore wait
   s->pcCv.notify_one();
 }
 
-static int runNpuSlot(NpuConn* c, int slot, int timeoutMs, double* outMs) {
-  if (!c->firstJobDone) {
-    if (timeoutMs < 6000) timeoutMs = 6000;
-    c->firstJobDone = true;
+static int waitNpuInterruptible(FgSwapState* s, fsr4npu* h, int totalTimeoutMs) {
+  int rem = totalTimeoutMs;
+  while (rem > 0) {
+    if (s && s->npuCancelWait.load(std::memory_order_acquire)) return -2;
+    int slice = (rem > 500) ? 500 : rem;
+    int rc = fsr4npu_wait(h, slice);
+    if (rc != E_TIMEOUT) return rc;
+    rem -= slice;
   }
+  return E_TIMEOUT;
+}
+
+static int runNpuSlot(FgSwapState* s, NpuConn* c, int slot, int timeoutMs, double* outMs) {
+  if (!c->firstJobDone && timeoutMs < 30000) timeoutMs = 30000;
   double t0 = now_ms();
+  int rc = 0;
   if (c->hasPp2) {
     int sl = slot & 1;
-    int rc = fsr4npu_kick_slots(c->h, sl, sl);
-    if (rc == 0) rc = fsr4npu_wait(c->h, timeoutMs);
+    rc = fsr4npu_kick_slots(c->h, sl, sl);
+    if (rc == 0) rc = waitNpuInterruptible(s, c->h, timeoutMs);
     if (outMs) *outMs = now_ms() - t0;
-    return rc;
+  } else {
+    fsr4npu_stats st{};
+    rc = fsr4npu_run(c->h, -1, timeoutMs, &st);
+    if (outMs) *outMs = st.exec_ns ? (st.exec_ns / 1e6) : (now_ms() - t0);
   }
-  fsr4npu_stats st{};
-  int rc = fsr4npu_run(c->h, -1, timeoutMs, &st);
-  if (outMs) *outMs = st.exec_ns ? (st.exec_ns / 1e6) : (now_ms() - t0);
+  if (rc == 0) c->firstJobDone = true;
   return rc;
 }
 
-static int runNpuSlot2(NpuConn* c, int inSlot, int outSlot, int timeoutMs, double* outMs, uint64_t kickFlags = 0) {
-  if (!c->firstJobDone) {
-    if (timeoutMs < 6000) timeoutMs = 6000;
-    c->firstJobDone = true;
-  }
+static int runNpuSlot2(FgSwapState* s, NpuConn* c, int inSlot, int outSlot, int timeoutMs, double* outMs, uint64_t kickFlags = 0) {
+  if (!c->firstJobDone && timeoutMs < 30000) timeoutMs = 30000;
   double t0 = now_ms();
   if (c->hasPp2) {
     int inSl = c->hasPp3 ? ((inSlot >= 0 ? inSlot : 0) % 3) : (inSlot & 1);
     int rc = fsr4npu_kick_slots_ex(c->h, inSl, outSlot & 1, kickFlags);
-    if (rc == 0) rc = fsr4npu_wait(c->h, timeoutMs);
+    if (rc == 0) rc = waitNpuInterruptible(s, c->h, timeoutMs);
     if (outMs) *outMs = now_ms() - t0;
+    if (rc == 0) c->firstJobDone = true;
     return rc;
   }
-  return runNpuSlot(c, inSlot, timeoutMs, outMs);
+  return runNpuSlot(s, c, inSlot, timeoutMs, outMs);
 }
 
 static inline void advanceAtomicMax(std::atomic<uint64_t>& a, uint64_t val) {
   uint64_t cur = a.load(std::memory_order_acquire);
   while (cur < val && !a.compare_exchange_weak(cur, val, std::memory_order_acq_rel, std::memory_order_acquire)) {}
 }
+
+static void applyFgNpuHiprio(FgSwapState* s, int hiprio);
 
 static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenceFirst, bool hasGameMv, bool skipS1, bool gpuBridgeGmDone, bool useFused, bool forceCut, int outSlot = -1, uint64_t jobFrameSeq = 0, uint64_t cwSeq = 0, bool gm0Ms = false, uint64_t packGen = 0) {
   int rc = 0;
@@ -2935,11 +2956,11 @@ static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenc
       }
       if (!isCut && !isStaticFrame) {
         ranNpu = true;
-        rc = runNpuSlot2(&s->fused, inSl, outSl, 2500, &s3Ms);
+        rc = runNpuSlot2(s, &s->fused, inSl, outSl, 2500, &s3Ms);
       }
     } else {
       ranNpu = true;
-      rc = runNpuSlot2(&s->fused, inSl, outSl, 2500, &s3Ms);
+      rc = runNpuSlot2(s, &s->fused, inSl, outSl, 2500, &s3Ms);
       if (rc == 0 && s->fusedCutIdx >= 0 && s->fused.map && s->cutThresh > 0.0f) {
         static const bool kUseIoctlSync = (getenv("VELA_NPUFG_CUT_SYNC_IOCTL") && atoi(getenv("VELA_NPUFG_CUT_SYNC_IOCTL")) != 0);
         const uint8_t* cutAddr = s->fused.map + s->fused.outOff[outSl][s->fusedCutIdx];
@@ -2961,10 +2982,12 @@ static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenc
   } else {
     if (rc == 0 && !isCut && !doSkipS1) {
       if (s->s1.h == nullptr) {
+        LOGF("runMlfiPipeline: s1 handle missing (useFused=%d hasFused=%d fusedH=%d isCut=%d skipS1=%d hasGm=%d)",
+             (int)useFused, (int)s->hasFusedNpu, (int)(s->fused.h != nullptr), (int)isCut, (int)doSkipS1, (int)hasGameMv);
         rc = -1;
       } else {
         ranNpu = true;
-        rc = runNpuSlot2(&s->s1, inSl, outSl, 2500, &s1Ms);
+        rc = runNpuSlot2(s, &s->s1, inSl, outSl, 2500, &s1Ms);
       }
     }
     if (rc == 0 && !isCut) {
@@ -3045,7 +3068,7 @@ static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenc
             int s3InSl = gpuBridgeGmDone ? inSl : outSl;
             bool cpuWroteS3 = (!gpuBridgeGmDone && !(s->gpuBridge && !hasGameMv));
             ranNpu = true;
-            rc = runNpuSlot2(&s->s3, s3InSl, outSl, 2500, &s3Ms, cpuWroteS3 ? FSR4NPU_KICK_NOCIVAC : 0ULL);
+            rc = runNpuSlot2(s, &s->s3, s3InSl, outSl, 2500, &s3Ms, cpuWroteS3 ? FSR4NPU_KICK_NOCIVAC : 0ULL);
           }
         }
       }
@@ -3057,7 +3080,14 @@ static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenc
    * or after 3 consecutive E_EXEC / generic NPU failures. */
   if (rc == 0) {
     s->npuConsecFails = 0;
-    if (ranNpu) s->retryBackoffMs = 2000.0;
+    if (ranNpu) {
+      double nowOk = now_ms();
+      if (s->npuHealthySinceMs <= 0.0) s->npuHealthySinceMs = nowOk;
+      if ((nowOk - s->npuHealthySinceMs) >= 60000.0) {
+        s->npuSessionFaults = 0;
+        s->retryBackoffMs = 3000.0;
+      }
+    }
   } else if (rc == E_DISCONNECTED || rc == E_PROTO || rc == E_TIMEOUT) {
     s->npuConsecFails++;
     if (!s->npuReconnectNeeded.exchange(true, std::memory_order_acq_rel)) {
@@ -3117,6 +3147,9 @@ static void npuWorkerLoop(FgSwapState* s) {
     uint64_t cwSeq = s->wCwSeq;
     uint64_t packGen = s->wPackGen;
     lk.unlock();
+
+    int pendingHp = s->wantHiprio.exchange(-1, std::memory_order_acq_rel);
+    if (pendingHp >= 0 && pendingHp != s->appliedHiprio) applyFgNpuHiprio(s, pendingHp);
 
     runMlfiPipeline(s, pair, npuSlot, needWait, hasGm, skipS1, gpuBrGm, useFused, forceCut, -1, 0, cwSeq, false, packGen);
     s->wCv.notify_all();
@@ -3305,7 +3338,8 @@ static bool recordDepthGuideIfReady(DevData* d, FgSwapState* s, VkCommandBuffer 
                                     VkImageView d0V, VkImageView d1V, int rev0, int rev1) {
   if (!canRun || s->pDepthGuide == VK_NULL_HANDLE || s->dsDepthGuide[oSlot] == VK_NULL_HANDLE ||
       s->splatOccImg[oSlot] == VK_NULL_HANDLE || s->splatOccView[oSlot] == VK_NULL_HANDLE ||
-      s->flowView[oSlot] == VK_NULL_HANDLE || s->flowW != 480u || s->flowH != 270u ||
+      s->flowView[oSlot] == VK_NULL_HANDLE || s->flowW == 0u || s->flowH == 0u ||
+      (s->depthGuideMode == 2 && (s->flowW < 240u || s->flowH < 135u)) ||
       d0V == VK_NULL_HANDLE || d1V == VK_NULL_HANDLE) {
     s->depthGuideRan[oSlot] = false;
     return false;
@@ -4081,6 +4115,9 @@ static void presenterLoop(FgSwapState* s) {
                            (!job.useFused && !job.gm0Ms && !s->s3.hasPp2);
       waitOutSlotFree(o0, needBothFree0);
 
+      int pendingHp = s->wantHiprio.exchange(-1, std::memory_order_acq_rel);
+      if (pendingHp >= 0 && pendingHp != s->appliedHiprio) applyFgNpuHiprio(s, pendingHp);
+
       runMlfiPipeline(s, pair, p, true, job.hasGameMv, job.skipS1,
                       job.gpuBridgeGmDone, job.useFused, job.forceCut, o0, job.frameSeq, job.cwSeq, job.gm0Ms, job.packGen);
 
@@ -4101,6 +4138,10 @@ static void presenterLoop(FgSwapState* s) {
       } else if (!isStaticFrame || isCut) {
         s->staticStreak = 0;
       }
+      if (isCut) s->sceneClass = 5;
+      else if (s->staticStreak >= 2 || isStaticFrame) s->sceneClass = 1;
+      else if (hasGm || s->depthGuideRan[o0]) s->sceneClass = 3;
+      else s->sceneClass = 2;
       if (job.zeroLag && canWarp) {
         bool nextRealReady = false;
         int nextPackSlot = -1;
@@ -5773,7 +5814,7 @@ static void presenterLoop(FgSwapState* s) {
 
           /* Ensure target outSlot o is free (from 2 passes ago -> already signaled, 0.00ms stall!) */
           waitOutSlotFree(o, !s->fused.hasPp2);
-          int rcPass = runNpuSlot2(&s->fused, p, o, 2500, &s3PassMs, FSR4NPU_KICK_NOCIVAC);
+          int rcPass = runNpuSlot2(s, &s->fused, p, o, 2500, &s3PassMs, FSR4NPU_KICK_NOCIVAC);
           if (rcPass != 0) {
             if (rcPass == E_DISCONNECTED || rcPass == E_PROTO || rcPass == E_TIMEOUT) {
               s->npuReconnectNeeded.store(true, std::memory_order_release);
@@ -7609,12 +7650,62 @@ static bool connectNpu(DevData* d, const std::string& sockName, uint64_t wantIn,
   return importNpuDmabuf(d, sockName, c);
 }
 
+static bool isNpuExactSockListening(const std::string& sockName) {
+  if (sockName.empty()) return false;
+  const char* sockDir = getenv("VELA_NPU_SOCK_DIR");
+#ifdef __ANDROID__
+  if (!sockDir || !sockDir[0]) sockDir = "/data/waydroid_tmp/vela-npu";
+#endif
+  if (sockDir && sockDir[0]) {
+    std::string full = std::string(sockDir) + "/" + sockName + ".sock";
+    return access(full.c_str(), F_OK) == 0;
+  }
+  char needle[128];
+  int nlen = snprintf(needle, sizeof(needle), "@%s", sockName.c_str());
+  if (nlen <= 1 || nlen >= (int)sizeof(needle)) return true;
+  int fd = open("/proc/net/unix", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return true;
+  char buf[8192 + 128];
+  size_t carry = 0;
+  bool found = false;
+  for (;;) {
+    ssize_t n = read(fd, buf + carry, 8192);
+    if (n <= 0) break;
+    size_t tot = carry + (size_t)n;
+    const char* p = buf;
+    const char* end = buf + tot;
+    while (p < end) {
+      const char* m = (const char*)memmem(p, (size_t)(end - p), needle, (size_t)nlen);
+      if (!m) break;
+      const char* after = m + nlen;
+      if (after == end && tot >= 8192) break;
+      if (after == end || *after == '\n' || *after == '\r' || *after == ' ' || *after == '\t') {
+        found = true;
+        break;
+      }
+      p = m + 1;
+    }
+    if (found) break;
+    if (tot >= (size_t)nlen) {
+      carry = (size_t)nlen;
+      memmove(buf, buf + tot - carry, carry);
+    } else {
+      carry = tot;
+    }
+  }
+  close(fd);
+  return found;
+}
+
 static bool connectNpuFused(DevData* d, const std::string& sockName, int timeoutMs, NpuConn* c,
                             int* outFlowIdx, int* outWtIdx, int* outCutIdx,
                             uint32_t* outInW, uint32_t* outInH, uint32_t* outWtW, uint32_t* outWtH,
-                            uint32_t* outS1W, uint32_t* outS1H, bool* outIsU8, bool* outIsRife) {
+                            uint32_t* outS1W, uint32_t* outS1H, bool* outIsU8, bool* outIsRife,
+                            int* outConnRc = nullptr) {
   fsr4npu_info info{};
-  if (fsr4npu_connect(sockName.c_str(), timeoutMs, &c->h, &info) != 0) return false;
+  int crc = fsr4npu_connect(sockName.c_str(), timeoutMs, &c->h, &info);
+  if (outConnRc) *outConnRc = crc;
+  if (crc != 0) return false;
   constexpr uint64_t kInRife576 = 320ULL * 576 * 7 * 1;
   constexpr uint64_t kFlRife576 = 320ULL * 576 * 4 * 2;
   constexpr uint64_t kMkRife576 = 320ULL * 576 * 1 * 1;
@@ -7744,13 +7835,33 @@ struct LiveFgExtra {
   int compare = -1;
   int gamemvOverRife = -1;
   int gamemv0Ms = -1;
+  int depthGuide = -1; // -1=unset, 0=off, 1=on, 2=auto
 };
+
+static const char* sceneClassName(int c) {
+  switch (c) {
+    case 1: return "static";
+    case 2: return "low_motion";
+    case 3: return "combat_3d";
+    case 4: return "pan_fast";
+    case 5: return "dark_cut";
+    default: return "unknown";
+  }
+}
+
+static int parseDepthGuideModeStr(const char* v) {
+  if (!v || !v[0]) return 0;
+  if (strncmp(v, "auto", 4) == 0 || strncmp(v, "AUTO", 4) == 0 || v[0] == '2') return 2;
+  if (strncmp(v, "on", 2) == 0 || strncmp(v, "ON", 2) == 0 || strncmp(v, "true", 4) == 0 || v[0] == '1') return 1;
+  return 0;
+}
 
 static void syncRgDeviceFlags(DevData* d, FgSwapState* s) {
   if (!d || !s) return;
   bool hudA = s->hudAutoEnabled && s->active;
   bool rgOn = s->active;
-  bool needAutoDep = s->active && s->depthGuideEnabled && (s->flowW == 480u && s->flowH == 270u) &&
+  bool needAutoDep = s->active && s->depthGuideEnabled && (s->flowW > 0u && s->flowH > 0u) &&
+                     (s->depthGuideMode != 2 || (s->flowW >= 240u && s->flowH >= 135u)) &&
                      !(s->fgLatencyMode == 1 && !s->crtBeamEnabled) &&
                      ((!s->gameMvEnabled) || (!s->gameMvOverRife && s->hasFusedNpu && s->fusedIsRife));
   d->rgHudAuto.store(hudA, std::memory_order_release);
@@ -7846,6 +7957,8 @@ static bool readLiveFgEnabled(const std::string& path, int* optGamemv = nullptr,
       optExtra->gamemvOverRife = (atoi(p + 17) != 0) ? 1 : 0;
     } else if (optExtra && strncmp(p, "gamemv_0ms=", 11) == 0) {
       optExtra->gamemv0Ms = (atoi(p + 11) != 0) ? 1 : 0;
+    } else if (optExtra && strncmp(p, "depth_guide=", 12) == 0) {
+      optExtra->depthGuide = parseDepthGuideModeStr(p + 12);
     }
   }
   fclose(f);
@@ -7915,6 +8028,12 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
     }
     if (ex.gamemvOverRife >= 0) s->gameMvOverRife = (ex.gamemvOverRife != 0);
     if (ex.gamemv0Ms >= 0) s->gameMv0Ms = (ex.gamemv0Ms != 0);
+    if (ex.depthGuide >= 0 && ex.depthGuide != s->depthGuideMode) {
+      s->depthGuideMode = ex.depthGuide;
+      s->depthGuideEnabled = (ex.depthGuide != 0);
+      LOGF("LIVE DEPTH-GUIDE = %d (%s)", s->depthGuideMode,
+           s->depthGuideMode == 2 ? "auto" : (s->depthGuideMode == 1 ? "on" : "off"));
+    }
     syncRgDeviceFlags(s->d, s);
     if (lt >= 0) {
       s->liveLatencyOpt = lt;
@@ -8036,8 +8155,12 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
     s->fifoBackpressured = false;
     s->crtRefreshActive = false;
     s->loggedCrtGate = false;
-    s->retryBackoffMs = 2000.0;
+    s->retryBackoffMs = 3000.0;
     s->retryAfterMs = 0.0;
+    s->npuFaultLatched = false;
+    s->npuSessionFaults = 0;
+    s->npuHealthySinceMs = 0.0;
+    s->stackedWantSinceMs = 0.0;
   }
   return s->wantActive;
 }
@@ -8130,6 +8253,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
       gFgActive.fetch_sub(1, std::memory_order_release);
     }
   }
+  s->npuCancelWait.store(true, std::memory_order_release);
   drainPresenter(s);
   if (s->presThread.joinable()) {
     { std::lock_guard<std::mutex> lk(s->presMu); s->presStop = true; }
@@ -8177,7 +8301,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   if (s->genFrames > 0) {
     double dt = (now_ms() - s->tFirst) / 1000.0;
     double realDen = (double)std::max<uint64_t>(1, s->realFrames);
-    LOGF("Closed FSR4-MLFG: real=%llu gen=%llu gm=%llu cuts=%llu total=%llu over %.2fs (%.1f shown FPS) | avg wait=%.2fms cpu=%.2fms s1=%.2fms bridge=%.2fms(%s) s3=%.2fms hold=%.1fms 1f=%d copy=%d dg=%llu hm=%llu",
+    LOGF("Closed FSR4-MLFG: real=%llu gen=%llu gm=%llu cuts=%llu total=%llu over %.2fs (%.1f shown FPS) | avg wait=%.2fms cpu=%.2fms s1=%.2fms bridge=%.2fms(%s) s3=%.2fms hold=%.1fms 1f=%d copy=%d dg=%llu hm=%llu scene=%s",
          (unsigned long long)s->realFrames, (unsigned long long)s->genFrames, (unsigned long long)s->gameMvFrames, (unsigned long long)s->sceneCuts,
          (unsigned long long)(s->realFrames + s->genFrames), dt,
          dt > 0.01 ? (s->realFrames + s->genFrames) / dt : 0.0,
@@ -8185,7 +8309,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
          s->sumS1 / s->genFrames, s->sumBridge / s->genFrames,
          (s->gpuBridgeGm && s->gameMvFrames > 0) ? "gpu-gm" : (s->gpuBridge ? "gpu" : "cpu"),
          s->sumS3 / s->genFrames, s->holdCnt > 0 ? (s->sumHoldMs / s->holdCnt) : 0.0, (int)s->use1Frame.load(std::memory_order_relaxed), (int)s->canCopy,
-         (unsigned long long)s->depthGuideFrames, (unsigned long long)s->hudMatteFrames);
+         (unsigned long long)s->depthGuideFrames, (unsigned long long)s->hudMatteFrames, sceneClassName(s->sceneClass));
   }
   for (int i = 0; i < 2; i++) {
     if (s->semPackDone[i]) { d->destroySem(d->dev, s->semPackDone[i], nullptr); s->semPackDone[i] = VK_NULL_HANDLE; }
@@ -8576,6 +8700,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->flowInit = false;
   s->flowValid = false;
   s->staticStreak = 0;
+  s->sceneClass = 0;
   s->loggedStaticSkip = false;
   s->thermHintStage = 0;
   s->loggedThermClamp = false;
@@ -8690,6 +8815,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->lazyS3Sock.clear(); s->lazyS3RetryAfterMs = 0.0; s->lazyS3BackoffMs = 2000.0; s->lazyS3FailCount = 0;
   s->active = false;
   s->appliedHiprio = -1;
+  s->wantHiprio.store(-1, std::memory_order_release);
   if (s->cw) {
     s->cw->fgActiveNow.store(0u, std::memory_order_release);
     s->cw->fgBypassNow.store(1u, std::memory_order_release);
@@ -9369,6 +9495,7 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   /* Package 41 High-Res Ultra (576x320 / 448x256) + Pkg 37/40 RIFE 4.15 b23 defaults (100% backward-compatible fallback!) */
   std::string sockFusedRife415_576B23 = pfx + "rife415_lite_576x320_pyr_gs16_b23";
   std::string sockFusedRife415_448B23 = pfx + "rife415_lite_448x256_pyr_gs16_b23";
+  std::string sockFusedRife415_320B23 = pfx + "rife415_lite_320x192_pyr_gs16_b23";
   std::string sockFusedRife415_288B23 = pfx + "rife415_lite_288x160_pyr_gs16_b23";
   std::string sockFusedRife415_256B23 = pfx + "rife415_lite_256x160_pyr_gs16_b23";
   std::string sockFusedRife415_224B23 = pfx + "rife415_lite_224x128_pyr_gs16_b23";
@@ -9439,7 +9566,12 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   };
   s->crtBeamEnabled = (envSet("VELA_NPUFG_CRT_BEAM", "VELA_FG_CRT_BEAM") && atoi(envSet("VELA_NPUFG_CRT_BEAM", "VELA_FG_CRT_BEAM")) != 0);
   s->hudAutoEnabled = (envSet("VELA_NPUFG_HUD_AUTO", "VELA_FG_HUD_AUTO") && atoi(envSet("VELA_NPUFG_HUD_AUTO", "VELA_FG_HUD_AUTO")) != 0);
-  s->depthGuideEnabled = (getenv("VELA_NPUFG_DEPTH_GUIDE") && atoi(getenv("VELA_NPUFG_DEPTH_GUIDE")) != 0);
+  if (const char* dgEnv = getenv("VELA_NPUFG_DEPTH_GUIDE"); dgEnv && dgEnv[0]) {
+    s->depthGuideMode = parseDepthGuideModeStr(dgEnv);
+  } else {
+    s->depthGuideMode = 0;
+  }
+  s->depthGuideEnabled = (s->depthGuideMode != 0);
   s->hudMatteEnabled = !(getenv("VELA_NPUFG_HUD_MATTE") && atoi(getenv("VELA_NPUFG_HUD_MATTE")) == 0);
   s->blindHudEnabled = !(envSet("VELA_NPUFG_BLIND_HUD", "VELA_FG_BLIND_HUD") && atoi(envSet("VELA_NPUFG_BLIND_HUD", "VELA_FG_BLIND_HUD")) == 0);
   s->captureDir.clear();
@@ -9554,6 +9686,10 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
     if (gm >= 0) s->gameMvEnabled = (gm != 0);
     if (ex.gamemvOverRife >= 0) s->gameMvOverRife = (ex.gamemvOverRife != 0);
     if (ex.gamemv0Ms >= 0) s->gameMv0Ms = (ex.gamemv0Ms != 0);
+    if (ex.depthGuide >= 0) {
+      s->depthGuideMode = ex.depthGuide;
+      s->depthGuideEnabled = (ex.depthGuide != 0);
+    }
     if (pr >= 0) s->profEnabled = (pr != 0);
     if (jt >= 0 && (jt != 0) != s->lowLatJit) {
       s->lowLatJit = (jt != 0);
@@ -9627,10 +9763,11 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   s->activeUltra448 = ultraUse448;
   s->activeUltraZL288 = ultraZLStacked288;
 
-  auto tryConnectFused = [&](const std::string& cand, int timeoutMs) -> bool {
+  s->npuCancelWait.store(false, std::memory_order_release);
+  auto tryConnectFused = [&](const std::string& cand, int timeoutMs, int* outRc = nullptr) -> bool {
     if (connectNpuFused(d, cand, timeoutMs, &s->fused, &s->fusedFlowIdx, &s->fusedWtIdx, &s->fusedCutIdx,
                         &s->fusedInW, &s->fusedInH, &s->fusedWtW, &s->fusedWtH,
-                        &s->fusedS1W, &s->fusedS1H, &s->fusedIsU8, &s->fusedIsRife)) {
+                        &s->fusedS1W, &s->fusedS1H, &s->fusedIsU8, &s->fusedIsRife, outRc)) {
       s->fusedSockName = cand;
       s->fusedIsRife415 = (cand.find("rife415") != std::string::npos);
       return true;
@@ -9655,40 +9792,48 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
                     sockFusedRife288, sockFusedFg2D, sockFusedRife320, sockFused320};
       if (wantLegacyFused && sockFused != sockFused320) fusedCands.push_back(sockFused);
     } else if (wantQualityTier == 2) {
-      /* Ultra mode: Pkg41 rife415_576x320_b23 (standalone 2x: 12.6ms SM8550, 4x density!) / 448x256_b23 (stacked/3x+/0ms: 7.7ms) / 288x160_b23 (zerolag >45fps or stacked+SR) */
+      /* Ultra mode: Pkg41 rife415_576x320_b23 (standalone 2x: 12.6ms SM8550, 4x density!) / 448x256_b23 (stacked/3x+/0ms: 7.7ms) / 320x192_b23 -> 288x160_b23 (zerolag >45fps or stacked+SR) */
       if (ultraZLStacked288) {
-        fusedCands = {sockFusedRife415_288B23, sockFusedRife415_448B23, sockFusedRife415_576B23, sockFusedRife320B34,
+        fusedCands = {sockFusedRife415_320B23, sockFusedRife415_288B23, sockFusedRife415_448B23, sockFusedRife415_576B23, sockFusedRife320B34,
                       sockFusedRife320, sockFusedRife288Split, sockFusedRife288B34, sockFusedRife288xB34,
                       sockFusedRife288, sockFusedRife415Pyr, sockFusedRife415, sockFusedRife256, sockFusedFg2C,
                       sockFusedFg2D, sockFused320};
       } else if (ultraUse448) {
-        fusedCands = {sockFusedRife415_448B23, sockFusedRife415_576B23, sockFusedRife320B34, sockFusedRife320,
+        fusedCands = {sockFusedRife415_448B23, sockFusedRife415_576B23, sockFusedRife415_320B23, sockFusedRife320B34, sockFusedRife320,
                       sockFusedRife415_288B23, sockFusedRife288Split, sockFusedRife288B34, sockFusedRife288xB34,
                       sockFusedRife288, sockFusedRife415Pyr, sockFusedRife415, sockFusedRife256, sockFusedFg2C,
                       sockFusedFg2D, sockFused320};
       } else {
-        fusedCands = {sockFusedRife415_576B23, sockFusedRife415_448B23, sockFusedRife320B34, sockFusedRife320,
+        fusedCands = {sockFusedRife415_576B23, sockFusedRife415_448B23, sockFusedRife415_320B23, sockFusedRife320B34, sockFusedRife320,
                       sockFusedRife415_288B23, sockFusedRife288Split, sockFusedRife288B34, sockFusedRife288xB34,
                       sockFusedRife288, sockFusedRife415Pyr, sockFusedRife415, sockFusedRife256, sockFusedFg2C,
                       sockFusedFg2D, sockFused320};
       }
       if (wantLegacyFused && sockFused != sockFused320) fusedCands.push_back(sockFused);
     } else {
-      /* Default Quality+Speed (FrameGen 2.4): Pkg37 rife415_288x160_b23 (+1.1 dB over 4.25!) -> 415_pyr -> 425_split/b34 -> fallbacks */
-      fusedCands = {sockFusedRife415_288B23, sockFusedRife415Pyr, sockFusedRife288Split, sockFusedRife288B34,
+      /* Default Quality+Speed (v0.34.0): rife415_320x192_b23 (hvx=2 deterministic, -1.44ms CP77 p50, wider motion) -> 288x160_b23 -> fallbacks */
+      fusedCands = {sockFusedRife415_320B23, sockFusedRife415_288B23, sockFusedRife415Pyr, sockFusedRife288Split, sockFusedRife288B34,
                     sockFusedRife288xB34, sockFusedRife288, sockFusedRife415_256B23, sockFusedRife320B34,
                     sockFusedRife320, sockFusedRife415, sockFusedRife256, sockFusedFg2C, sockFusedFg2D, sockFused320};
       if (wantLegacyFused && sockFused != sockFused320) fusedCands.push_back(sockFused);
     }
-    /* Non-blocking 0ms sweep across all fused candidates in priority order (<0.1ms total, never blocks on absent graphs!) */
+    /* Non-blocking sweep: skip absent sockets via /proc/net/unix; stop cascading if daemon times out compiling! */
+    bool firstTimedOut = false;
     for (const auto& cand : fusedCands) {
-      if (tryConnectFused(cand, 0)) {
+      if (!isNpuExactSockListening(cand)) continue;
+      int connRc = 0;
+      if (tryConnectFused(cand, 0, &connRc)) {
         s->hasFusedNpu = true;
+        break;
+      }
+      if (connRc == E_TIMEOUT) {
+        firstTimedOut = true;
+        LOGF("Daemon busy on @%s (M_HELLO timeout) -> skipping fallback cascade to avoid extra compiles", cand.c_str());
         break;
       }
     }
     /* Only on initial swapchain init or live switch, allow at most ONE short 200ms connect on primary candidate */
-    if (!s->hasFusedNpu && allowShortWait && !fusedCands.empty()) {
+    if (!s->hasFusedNpu && !firstTimedOut && allowShortWait && !fusedCands.empty() && isNpuExactSockListening(fusedCands[0])) {
       s->hasFusedNpu = tryConnectFused(fusedCands[0], 200);
     }
   }
@@ -9993,7 +10138,7 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
     if (!createImg2D(d, s->flowW, s->flowH, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT,
                      0, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &s->flowImg[i], &s->flowMem[i], &s->flowView[i])) return false;
-    if (!createImg2D(d, 480, 270, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_UNORM,
+    if (!createImg2D(d, s->flowW, s->flowH, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_UNORM,
                      0, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &s->splatOccImg[i], &s->splatOccMem[i], &s->splatOccView[i])) return false;
     if (!createImg2D(d, s->s3W, s->s3H, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM,
@@ -11387,6 +11532,7 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   }
 
   s->packRingDepth = (eff1F && (deferRifeForGm0 || (s->hasFusedNpu ? s->fused.hasPp3 : (s->s1.hasPp3 && s->s3.hasPp3)))) ? 3 : 2;
+  applyFgNpuHiprio(s, s->fgLatencyMode != 2 ? 1 : 0);
   for (int i = 0; i < 3; i++) s->helpers[i] = std::thread(bridgeHelperLoop, s, i);
   if (eff1F) {
     s->presStop = false; s->presBusy = false; s->presHead = 0; s->presCnt = 0;
@@ -11408,7 +11554,6 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   }
   s->tFirst = now_ms();
   s->retryAfterMs = 0.0;
-  applyFgNpuHiprio(s, s->fgLatencyMode != 2 ? 1 : 0);
   s->active = true;
   syncRgDeviceFlags(d, s);
   {
@@ -12843,15 +12988,29 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
     }
   } cwGuard(s->cw);
 
-  /* P0-2 NPU Crash / Timeout Auto-Reconnect: safe teardown -> 0ms passthrough -> exponential-backoff reconnect! */
+  /* P0-2 NPU Crash / Timeout Auto-Reconnect: safe teardown -> 0ms passthrough -> escalated backoff + circuit-breaker! */
   if (s->active && s->npuReconnectNeeded.exchange(false, std::memory_order_acq_rel)) {
     LOGF("NPU reconnect triggered -> tearing down FG resources cleanly for 0ms passthrough & retry");
     teardownFgResources(d, s);
-    s->retryAfterMs = now_ms() + s->retryBackoffMs;
-    s->retryBackoffMs = std::min(s->retryBackoffMs * 2.0, 15000.0);
+    double nowFault = now_ms();
+    if (s->npuLastFaultMs > 0.0 && (nowFault - s->npuLastFaultMs) > 180000.0) {
+      s->npuSessionFaults = 0;
+    }
+    s->npuLastFaultMs = nowFault;
+    s->npuHealthySinceMs = 0.0;
+    s->npuSessionFaults++;
+    static const double kNpuBackoffMs[4] = {3000.0, 8000.0, 20000.0, 45000.0};
+    s->retryBackoffMs = kNpuBackoffMs[std::min(std::max(s->npuSessionFaults - 1, 0), 3)];
+    s->retryAfterMs = nowFault + s->retryBackoffMs;
+    if (s->npuSessionFaults >= 4) {
+      s->npuFaultLatched = true;
+      LOGF("NPU fault circuit-breaker tripped (%d faults in 180s) -> staying in 0ms passthrough until FG toggled", s->npuSessionFaults);
+    } else {
+      LOGF("NPU reconnect scheduled (fault %d/4, backoff=%.0fs)", s->npuSessionFaults, s->retryBackoffMs / 1000.0);
+    }
     if (!s->statusPath.empty()) {
       writeFgStatus(s->statusPath, "standby", s->W, s->H, s->fgMult, 0.0, 0.0, 0.0, false);
-      s->lastStatusWrite = now_ms();
+      s->lastStatusWrite = nowFault;
       s->standbyStatusWritten = true;
     }
   }
@@ -12875,7 +13034,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
         }
         return pr;
       }
-      if (now_ms() >= s->retryAfterMs) {
+      if (!s->npuFaultLatched && now_ms() >= s->retryAfterMs) {
         bool isFreshSwitch = (s->retryAfterMs == 0.0);
         if (initFgNpu(d, s, isFreshSwitch)) {
           LOGF("LIVE ON! FrameGen 2.4 enabled live on %ux%u", s->W, s->H);
@@ -12892,10 +13051,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
           s->retryBackoffMs = std::min(s->retryBackoffMs * 2.0, 15000.0);
         }
       }
+    } else if (!want && !s->active && s->npuFaultLatched) {
+      s->npuFaultLatched = false;
+      s->npuSessionFaults = 0;
+      s->npuHealthySinceMs = 0.0;
+      s->retryBackoffMs = 3000.0;
+      s->retryAfterMs = 0.0;
     } else if (!want && s->active) {
       teardownFgResources(d, s);
       s->gm0ForceConnectFused = false;
-      s->retryBackoffMs = 2000.0;
+      s->npuFaultLatched = false;
+      s->npuSessionFaults = 0;
+      s->npuHealthySinceMs = 0.0;
+      s->retryBackoffMs = 3000.0;
       s->retryAfterMs = 0.0;
       LOGF("LIVE OFF! FrameGen 2.4 disabled live -> 0ms passthrough");
       if (!s->statusPath.empty()) {
@@ -12925,8 +13093,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
           : ((s->liveFgQuality == 3) ||
              (srStackedLive && (s->liveFgQuality == 0) &&
               (s->fgMult >= 3 || s->autoMult || s->targetFps >= 90)));
-      bool needStackedSwap = s->hasFusedNpu && s->fusedIsRife && !(fusedEnvLive && fusedEnvLive[0]) &&
+      bool stackedMismatch = s->hasFusedNpu && s->fusedIsRife && !(fusedEnvLive && fusedEnvLive[0]) &&
                              (wantStacked224Live != s->activeStacked224);
+      bool needStackedSwap = false;
+      if (stackedMismatch) {
+        double nowSt = now_ms();
+        if (s->stackedWantSinceMs <= 0.0) s->stackedWantSinceMs = nowSt;
+        if ((nowSt - s->stackedWantSinceMs) >= 5000.0 && (s->lastStackedSwapMs <= 0.0 || (nowSt - s->lastStackedSwapMs) >= 30000.0)) {
+          needStackedSwap = true;
+        }
+      } else {
+        s->stackedWantSinceMs = 0.0;
+      }
       bool allowZlFps288Live = !(s->baseFpsCap > 0 && s->baseFpsCap <= 45);
       if (!allowZlFps288Live) {
         s->zlHighFpsLatched = false;
@@ -12946,6 +13124,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
       bool needGm0RifeConn = s->gm0RifeDeferred && (!(s->gameMvEnabled && s->gameMvOverRife && s->gameMv0Ms) || s->gm0ForceConnectFused);
       if (need1FReconnect || needQualReconnect || need4xGraphSwap || needStackedSwap || needUltraSwap || needGm0RifeConn) {
         if (needUltraSwap) s->lastUltraSwapMs = now_ms();
+        if (needStackedSwap) { s->lastStackedSwapMs = now_ms(); s->stackedWantSinceMs = 0.0; }
         teardownFgResources(d, s);
         if (initFgNpu(d, s, true)) {
           LOGF("LIVE RECONNECT: oneframe=%d mult=%dx target=%d quality=%s (%s)", (int)s->use1Frame.load(std::memory_order_relaxed),
@@ -12958,7 +13137,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
         }
       }
     }
-  } else if (s->wantActive && !s->active && now_ms() >= s->retryAfterMs) {
+  } else if (s->wantActive && !s->active && !s->npuFaultLatched && now_ms() >= s->retryAfterMs) {
     /* Static mode auto-reconnect after daemon restart / timeout! */
     if (initFgNpu(d, s, false)) {
       LOGF("AUTO-RECONNECT! FrameGen 2.4 restored on %ux%u", s->W, s->H);
@@ -14495,7 +14674,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
       s->cw->fgEmaFrameUs.store((uint32_t)std::clamp(s->emaFrameMs * 1000.0, 1000.0, 100000.0), std::memory_order_release);
     }
     int wantHp = (s->fgLatencyMode != 2) ? 1 : 0;
-    if (wantHp != s->appliedHiprio) applyFgNpuHiprio(s, wantHp);
+    if (wantHp != s->appliedHiprio) s->wantHiprio.store(wantHp, std::memory_order_release);
     cwGuard.delegateNpuToWorker();
 
     {
@@ -15570,7 +15749,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
     s->cw->fgUse1Frame.store(0u, std::memory_order_release);
     s->cw->fgEmaFrameUs.store((uint32_t)std::clamp(s->emaFrameMs * 1000.0, 1000.0, 100000.0), std::memory_order_release);
   }
-  if ((s->fgLatencyMode != 2 ? 1 : 0) != s->appliedHiprio) applyFgNpuHiprio(s, s->fgLatencyMode != 2 ? 1 : 0);
+  int wantHp2F = (s->fgLatencyMode != 2) ? 1 : 0;
+  if (wantHp2F != s->appliedHiprio) {
+    if (s->asyncMode) s->wantHiprio.store(wantHp2F, std::memory_order_release);
+    else applyFgNpuHiprio(s, wantHp2F);
+  }
   if (kickNext) {
     s->pendingPair = nextPair;
     if (s->asyncMode) cwGuard.delegateNpuToWorker();

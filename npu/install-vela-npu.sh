@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vela NPU system part, package 45: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
+# Vela NPU system part, package 46: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
 # Snapdragon 8 Gen 3, SM8650; Snapdragon 8 Elite, SM8750, experimental; Snapdragon 8 Elite Gen 5, SM8850, experimental; Dragonwing Q-7790 / Retroid Pocket Duo, Q7790, experimental).
 # Needs sudo ONCE (it adds a system extension, a udev rule and system services). Run in Desktop mode -> Konsole, game closed:
 #   curl -fsSL https://github.com/zrprod9-cmyk/vela/releases/latest/download/install-vela-npu.sh | sudo sh
@@ -14,12 +14,12 @@
 set -u
 umask 022
 export LC_ALL=C
-VER=45
-# TAG: the release that carries vela-npu-sysext-45.raw (the image is attached to that release as an asset)
-TAG=v0.33.0
+VER=46
+# TAG: the release that carries vela-npu-sysext-46.raw (the image is attached to that release as an asset)
+TAG=v0.34.0
 BASE_URL="https://github.com/zrprod9-cmyk/vela/releases/download/$TAG"
 IMAGE=vela-npu-sysext-$VER.raw
-IMAGE_SHA256=4c953f5a2e0a2349e68f186669eee7825660b17f68b77929a647c85ddb64171c
+IMAGE_SHA256=0891175df6a0ff4c1ee582f23df83eb0ca7322e2d44c69e6cf413b1515010f1b
 EXT=/var/lib/extensions
 QDIR=/var/lib/extensions/armada-vela-npu-qnn
 # One daemon serves all graphs (one cDSP session). The graphs are loaded on first use, so the check below loads each one in turn.
@@ -104,7 +104,6 @@ find_cdsp_fw() {
     fw=$(cat "$rp/firmware" 2>/dev/null || true)
     case "$fw" in ""|*.xz) ;; *) [ -r "/usr/lib/firmware/$fw" ] && { printf '%s\n' "/usr/lib/firmware/$fw"; return 0; } ;; esac
   done
-  [ "$CHIP" = SM8550 ] && [ -r /usr/lib/firmware/qcom/sm8550/ayn/cdsp.mbn ] && printf '%s\n' /usr/lib/firmware/qcom/sm8550/ayn/cdsp.mbn
 }
 rollback_sysext() {
   [ "$HAVE_BACKUP" = 1 ] || return 0
@@ -220,7 +219,14 @@ say "== 3. stop the Vela NPU daemons, install the two extensions"
 # While the old unit files still exist: stop every old daemon by name and by pattern, then remove their enable links.
 systemctl stop $OLD_UNITS "vela-npu@*.service" "vela-npu-slot@*.service" "vela-npu-slot@*.socket" vela-npu-boot.service $UNIT vela-npu-listener.service 2>/dev/null || true
 systemctl disable $OLD_UNITS "vela-npu-slot@*.socket" $UNIT 2>/dev/null || true
-n=0; while pgrep -x fsr4npud >/dev/null 2>&1 && [ $n -lt 15 ]; do sleep 1; n=$((n + 1)); done
+runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user stop vela-npu.service 2>/dev/null || true
+n=0; while pgrep -x fsr4npud >/dev/null 2>&1 && [ $n -lt 8 ]; do sleep 1; n=$((n + 1)); done
+if pgrep -x fsr4npud >/dev/null 2>&1; then
+  systemctl kill -s SIGKILL "$UNIT" 2>/dev/null || true
+  runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user kill -s SIGKILL vela-npu.service 2>/dev/null || true
+  pkill -KILL -x fsr4npud 2>/dev/null || true
+  n=0; while pgrep -x fsr4npud >/dev/null 2>&1 && [ $n -lt 4 ]; do sleep 1; n=$((n + 1)); done
+fi
 pgrep -x fsr4npud >/dev/null 2>&1 && fail "an NPU daemon is still running (pgrep fsr4npud): close the game and run this again"
 mkdir -p "$EXT" "$QDIR/usr/lib/rfsa/adsp" "$QDIR/usr/lib/extension-release.d"
 # Snapshot existing extension outside /var/lib/extensions for atomic rollback if refresh/start/check fails
@@ -386,7 +392,7 @@ $g FAILED ${h:-none}"; fi
   if mkdir -p "$(dirname "$ANF_FILE")" 2>/dev/null && printf '%s\n' "$ANF_TXT" > "$ANF_FILE" 2>/dev/null; then chown "$USER_NAME" "$(dirname "$ANF_FILE")" "$ANF_FILE" 2>/dev/null || true; fi
 else say "  ANF graphs are not checked on $CHIP (Adreno Neural Fusion runs on the Snapdragon 8 Gen 2 and 8 Gen 3 only for now)"; fi
 say "  Universal NPU Upscaler & AMD FSR 4.0.2 ML FrameGen graphs (on-demand QNN HTP)"
-for g in cunny_m2x_540_d2s2 cunny_m2x_360_d2s2 cunny_m15x_720_d2s3 cunny_m2x_720_d2s2 cunny_m2x_800_d2s2 cunny_m2x_900_d2s2 cunny_4x32_540_d2s2 cunny_8x32_540_d2s2 cunny8x32_m2x_900_d2s2 cunny4x32_m2x_600_d2s2 cunny8x32_m2x_600_d2s2 cunny4x32_m15x_800_d2s3 cunny8x32_m15x_800_d2s3 cunny4x32_m2x_720_d2s2 cunny8x32_m2x_720_d2s2 cunny4x32_m15x_720_d2s3 cunny8x32_m15x_720_d2s3 cunny_m15x_960_1712_d2s3 cunny8x32_m15x_960_1712_d2s3 cunny_m133x_1080_d2s2 cunny8x32_m133x_1080_d2s2 qsr_m2x_540_d2s2 qsr_m2x_360_d2s2 qsr_m15x_720_v2 sesr_m11_540_d2s2_fast mlfi_s3_320 mlfi_fused_320_w8a8 mlfi_fg2_192_s160_3lvl_u8 rife425_lite_288x160_pyr_gs16_b34 rife415_lite_288x160_pyr_gs16_b23 rife415_lite_256x160_pyr_gs16_b23 rife415_lite_224x128_pyr_gs16_b23 rife415_lite_448x256_pyr_gs16_b23 rife415_lite_576x320_pyr_gs16_b23; do s=fsr4npud_$g
+for g in cunny_m2x_540_d2s2 cunny_m2x_360_d2s2 cunny_m15x_720_d2s3 cunny_m2x_720_d2s2 cunny_m2x_800_d2s2 cunny_m2x_900_d2s2 cunny_4x32_540_d2s2 cunny_8x32_540_d2s2 cunny8x32_m2x_900_d2s2 cunny4x32_m2x_600_d2s2 cunny8x32_m2x_600_d2s2 cunny4x32_m15x_800_d2s3 cunny8x32_m15x_800_d2s3 cunny4x32_m2x_720_d2s2 cunny8x32_m2x_720_d2s2 cunny4x32_m15x_720_d2s3 cunny8x32_m15x_720_d2s3 cunny_m15x_960_1712_d2s3 cunny8x32_m15x_960_1712_d2s3 cunny_m133x_1080_d2s2 cunny8x32_m133x_1080_d2s2 qsr_m2x_540_d2s2 qsr_m2x_360_d2s2 qsr_m15x_720_v2 sesr_m11_540_d2s2_fast mlfi_s3_320 mlfi_fused_320_w8a8 mlfi_fg2_192_s160_3lvl_u8 rife425_lite_288x160_pyr_gs16_b34 rife415_lite_320x192_pyr_gs16_b23 rife415_lite_288x160_pyr_gs16_b23 rife415_lite_256x160_pyr_gs16_b23 rife415_lite_224x128_pyr_gs16_b23 rife415_lite_448x256_pyr_gs16_b23 rife415_lite_576x320_pyr_gs16_b23; do s=fsr4npud_$g
   [ -e "/usr/lib64/vela-npu/$g.bin" ] || [ -e "/usr/lib64/vela-npu/v79/$g.bin" ] || [ -e "/usr/lib64/vela-npu/v81/$g.bin" ] || [ -e "/usr/lib64/vela-npu/packs/sr.wpack" ] || [ -e "/usr/lib64/vela-npu/packs/fg.wpack" ] || continue
   ok=0; tries=0; o=""
   while [ $tries -lt 3 ]; do tries=$((tries + 1))
@@ -401,7 +407,7 @@ for g in cunny_m2x_540_d2s2 cunny_m2x_360_d2s2 cunny_m15x_720_d2s3 cunny_m2x_720
   else
     reason=$(echo "$o" | grep -m1 "^FAIL" || echo "$o" | tail -n 1)
     jlog=$(journalctl -b -u "$UNIT" --no-pager -n 15 2>/dev/null | grep -E "rc 0x|FAIL|failed|timeout|timed out" | tail -n 1 | sed 's/.*fsr4npud\[[0-9]*\]: *//')
-    if { [ "$g" = "mlfi_fused_320_w8a8" ] || [ "$g" = "mlfi_fg2_192_s160_3lvl_u8" ] || [ "$g" = "rife425_lite_288x160_pyr_gs16_b34" ] || [ "$g" = "rife415_lite_288x160_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_256x160_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_224x128_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_448x256_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_576x320_pyr_gs16_b23" ]; } && { [ "$CHIP" = SM8750 ] || [ "$CHIP" = SM8850 ] || [ "$CHIP" = Q7790 ]; }; then
+    if { [ "$g" = "mlfi_fused_320_w8a8" ] || [ "$g" = "mlfi_fg2_192_s160_3lvl_u8" ] || [ "$g" = "rife425_lite_288x160_pyr_gs16_b34" ] || [ "$g" = "rife415_lite_320x192_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_288x160_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_256x160_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_224x128_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_448x256_pyr_gs16_b23" ] || [ "$g" = "rife415_lite_576x320_pyr_gs16_b23" ]; } && { [ "$CHIP" = SM8750 ] || [ "$CHIP" = SM8850 ] || [ "$CHIP" = Q7790 ]; }; then
       say "  WARN $g (optional optical-flow FG skipped on experimental $CHIP; service $up${reason:+: $reason})"
       [ -n "$jlog" ] && say "       daemon log: $jlog"
     else

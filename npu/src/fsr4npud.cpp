@@ -110,6 +110,7 @@ extern "C" {
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -2821,6 +2822,16 @@ static bool compileGraphIfNeeded(const Graph* g, const string& outBin, bool low4
   }
   if (pid == 0) {
     demoteToSchedOther();
+    {
+      long ncpu = sysconf(_SC_NPROCESSORS_CONF);
+      if (ncpu > 0 && ncpu <= CPU_SETSIZE) {
+        cpu_set_t all;
+        CPU_ZERO(&all);
+        for (long i = 0; i < ncpu; ++i) CPU_SET((int)i, &all);
+        (void)sched_setaffinity(0, sizeof all, &all);
+      }
+      (void)setpriority(PRIO_PROCESS, 0, 10);
+    }
     close(pfd[0]);
     dup2(pfd[1], STDOUT_FILENO);
     dup2(pfd[1], STDERR_FILENO);

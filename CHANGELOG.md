@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.34.0 (2026-12-25)
+
+- **Smoother, sharper, and faster Frame Generation:**
+  - Upgraded the default Quality motion model for faster performance and wider movement tracking, cutting processing time in heavy scenes such as **Cyberpunk 2077** while keeping text, HUD icons, and fine details sharp.
+  - Tightened HUD edge protection in the ultra-light Frame Generation mode to reduce faint dark shadows around on-screen counters during fast camera turns.
+  - Improved edge handling in 4x Frame Generation so fast-moving signs and bright details stay cleaner as they leave the edges of the screen.
+- **Fixed Frame Generation dropouts, updater errors, and 100% CPU spikes:**
+  - Fixed a startup message timing issue that could falsely disconnect Frame Generation right after launching a game or preparing a model for the first time.
+  - Added longer wait time during first-time setup, safer automatic recovery that pauses after repeated errors, and better cooldowns so Frame Generation no longer flips on and off mid-game.
+  - Lowered background setup priority and allowed it to use all CPU cores so games stay responsive during first-time preparation.
+  - Fixed an issue where updating the NPU package from the Vela panel could falsely fail with "The NPU is busy" even after closing games or restarting the console.
+  - Increased first-time setup and self-check wait times for user-mode NPU updates so slower first-time preparation finishes cleanly instead of rolling back.
+- **New controls and game fixes:**
+  - Added **1080p** and **900p** options to the internal upscaling grid selector.
+  - Added per-game upscaling ratio overrides and updated compatibility defaults for **Resident Evil 9** and **PRAGMATA**.
+  - Expanded smoothing levels for compressed streams and added an Auto option for depth-guided Frame Generation.
+  - Fixed per-game vendor spoofing overrides and increased startup wait time for the background service on slower boots.
+- *Includes NPU Package 46 (needed for the faster default Quality motion model and background setup improvements; Package 45 continues to work otherwise). Available via the in-panel NPU updater or `install-vela-npu.sh`.*
+
 ## 0.33.0 (2026-12-25)
 
 - **More games show DLSS and run properly:**

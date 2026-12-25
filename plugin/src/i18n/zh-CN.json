@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "检测到反作弊（{ac}）。仅可在关闭反作弊的离线单人游戏中开启，联机使用可能导致封禁。",
   "sys.selfcheckBypass": "跳过 NPU 自检 (实验性)",
   "sys.selfcheckBypassDesc": "即使启动自检失败也强制启用 NPU。可安全尝试：如有异常请关闭以恢复 GPU 回退。",
-  "sys.npuSelfcheckBypassNote": "已跳过 NPU 自检。如果出现画面异常或不稳定，请在下方关闭以恢复自动 GPU 回退。"
+  "sys.npuSelfcheckBypassNote": "已跳过 NPU 自检。如果出现画面异常或不稳定，请在下方关闭以恢复自动 GPU 回退。",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "清晰 · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "均衡 · 1440p+",
+  "npu_extra.sr.deblock.4": "自动",
+  "target.freshViews": "每次刷新图像视图",
+  "target.freshViewsHint": "可缓解分辨率快速切换时的闪烁或崩溃(如生化危机安魂曲、PRAGMATA),下次启动生效。",
+  "target.ratioOverride": "覆盖渲染缩放比例",
+  "target.ratioGame": "游戏",
+  "target.ratioOverrideHint": "覆盖游戏超分比例以换取更清晰画面或更高帧率,下次启动生效。",
+  "npu_extra.fg.depthGuide": "深度引导帧生成",
+  "npu_extra.fg.depthGuideHint": "可用时结合场景深度,让快速移动中的细小物体更干净 · 实时生效",
+  "npu_extra.sr.edgeAaDesc": "柔和锯齿边缘 · 关闭更锐利且更省性能"
 }

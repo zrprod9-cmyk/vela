@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "偵測到反作弊（{ac}）。僅可在關閉反作弊的離線單人遊戲中開啟，連線使用可能導致封鎖。",
   "sys.selfcheckBypass": "略過 NPU 自我檢測 (實驗性)",
   "sys.selfcheckBypassDesc": "即使啟動檢測失敗也強制啟用 NPU。可安心嘗試：若有異常請關閉以恢復 GPU 回退。",
-  "sys.npuSelfcheckBypassNote": "已略過 NPU 自我檢測。若出現畫面異常或不穩定，請在下方關閉以恢復自動 GPU 回退。"
+  "sys.npuSelfcheckBypassNote": "已略過 NPU 自我檢測。若出現畫面異常或不穩定，請在下方關閉以恢復自動 GPU 回退。",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "清晰 · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "均衡 · 1440p+",
+  "npu_extra.sr.deblock.4": "自動",
+  "target.freshViews": "每次重新整理影像檢視",
+  "target.freshViewsHint": "可改善解析度快速切換時的閃爍或閃退(如 RE Requiem、PRAGMATA),下次啟動生效。",
+  "target.ratioOverride": "覆寫算繪縮放比例",
+  "target.ratioGame": "遊戲",
+  "target.ratioOverrideHint": "覆寫遊戲升頻比例以取得更清晰畫面或更高 FPS,下次啟動生效。",
+  "npu_extra.fg.depthGuide": "深度引導影格生成",
+  "npu_extra.fg.depthGuideHint": "可用時結合場景深度,讓快速移動中的細小物體更乾淨 · 即時生效",
+  "npu_extra.sr.edgeAaDesc": "柔和鋸齒邊緣 · 關閉更銳利且更省效能"
 }

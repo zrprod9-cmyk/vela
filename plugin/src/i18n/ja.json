@@ -280,7 +280,7 @@
   "npu_extra.sr.sharp.1": "弱",
   "npu_extra.sr.sharp.2": "中",
   "npu_extra.sr.sharp.3": "強",
-  "npu_extra.sr.edgeAa": "エッジ平滑化",
+  "npu_extra.sr.edgeAa": "輪郭のスムージング",
   "npu_extra.sr.edgeAa.0": "オフ",
   "npu_extra.sr.edgeAa.1": "Pre-AA",
   "npu_extra.sr.edgeAa.2": "Pre + Post",
@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "アンチチート ({ac}) を検出しました。オフラインで無効化した場合のみ有効にしてください。オンライン使用は BAN の恐れがあります。",
   "sys.selfcheckBypass": "NPU 自己診断をスキップ (実験的)",
   "sys.selfcheckBypassDesc": "起動時の診断に失敗しても NPU を有効にします。問題があればオフにして GPU に戻せます。",
-  "sys.npuSelfcheckBypassNote": "NPU の自己診断をスキップしています。表示の乱れや不安定さがある場合はオフにして GPU フォールバックに戻してください。"
+  "sys.npuSelfcheckBypassNote": "NPU の自己診断をスキップしています。表示の乱れや不安定さがある場合はオフにして GPU フォールバックに戻してください。",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "シャープ · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "バランス · 1440p+",
+  "npu_extra.sr.deblock.4": "自動",
+  "target.freshViews": "画像ビューを毎回更新",
+  "target.freshViewsHint": "解像度の高速切替でちらつきやクラッシュが出るゲーム(RE Requiem、PRAGMATAなど)向け。次回起動時に反映されます。",
+  "target.ratioOverride": "レンダースケール上書き",
+  "target.ratioGame": "ゲーム",
+  "target.ratioOverrideHint": "ゲームのアップスケール倍率を上書きして画質またはFPSを調整します。次回起動時に反映されます。",
+  "npu_extra.fg.depthGuide": "深度ガイド付きフレーム生成",
+  "npu_extra.fg.depthGuideHint": "深度情報が使える場合、高速移動中の細い物体をより自然に保ちます · 即時反映",
+  "npu_extra.sr.edgeAaDesc": "ギザギザを軽減 · オフの方がくっきり高速"
 }

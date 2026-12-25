@@ -18,9 +18,16 @@ layout(set = 0, binding = 1) writeonly uniform image2D uDst;
 layout(push_constant) uniform PC {
     int inW;
     int inH;
-    int strength; // 1 = Light, 2 = Standard, 3 = Strong
+    int strength; // 1 = Light, 2 = Standard, 3 = Strong, 4 = Auto (adaptive 8x8 blockiness)
     int flags;    // bit0 = swapRB, bit1 = frameParity, bit2 = isPq, bit3 = isScRgb
 } pc;
+
+shared uint sSeamH;
+shared uint sInnerH;
+shared uint sSeamV;
+shared uint sInnerV;
+shared uint sCntH; // upper 16 bits = seamH count, lower 16 bits = innerH count
+shared uint sCntV; // upper 16 bits = seamV count, lower 16 bits = innerV count
 
 const f16vec3 kLuma = f16vec3(float16_t(0.299), float16_t(0.587), float16_t(0.114));
 
@@ -100,24 +107,82 @@ float16_t chromaAffinity(float16_t lNb, float16_t lCtr, f16vec2 yzNb, f16vec2 yz
 
 void main() {
     ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
-    if (gid.x >= pc.inW || gid.y >= pc.inH) return;
+    bool inBounds = (gid.x < pc.inW && gid.y < pc.inH);
+    bool autoMode = (pc.strength >= 4);
+    uint lid = gl_LocalInvocationIndex;
+    if (autoMode && lid == 0u) {
+        sSeamH = 0u;
+        sInnerH = 0u;
+        sSeamV = 0u;
+        sInnerV = 0u;
+        sCntH = 0u;
+        sCntV = 0u;
+    }
+    if (autoMode) barrier();
 
-    int strIdx = clamp(pc.strength, 1, 3);
+    ivec2 maxXy = ivec2(max(pc.inW - 1, 0), max(pc.inH - 1, 0));
+    ivec2 cg = clamp(gid, ivec2(0), maxXy);
     bool swapRB = (pc.flags & 1) != 0;
     bool parity = (pc.flags & 2) != 0;
     bool isPq   = (pc.flags & 4) != 0;
     bool isSc   = (pc.flags & 8) != 0;
     float16_t pqScale = isPq ? float16_t(0.74) : float16_t(1.0);
 
-    ivec2 maxXy = ivec2(pc.inW - 1, pc.inH - 1);
     vec2 texSize = vec2(max(pc.inW, 1), max(pc.inH, 1));
     vec2 invSize = 1.0 / texSize;
 
-    f16vec3 cC = sanitizeCol(f16vec3(texelFetch(uSrc, gid, 0).rgb), isSc);
-    f16vec3 cN = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(gid + ivec2( 0, -1), ivec2(0), maxXy), 0).rgb), isSc);
-    f16vec3 cS = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(gid + ivec2( 0,  1), ivec2(0), maxXy), 0).rgb), isSc);
-    f16vec3 cW = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(gid + ivec2(-1,  0), ivec2(0), maxXy), 0).rgb), isSc);
-    f16vec3 cE = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(gid + ivec2( 1,  0), ivec2(0), maxXy), 0).rgb), isSc);
+    f16vec3 cC = sanitizeCol(f16vec3(texelFetch(uSrc, cg, 0).rgb), isSc);
+    f16vec3 cN = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(cg + ivec2( 0, -1), ivec2(0), maxXy), 0).rgb), isSc);
+    f16vec3 cS = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(cg + ivec2( 0,  1), ivec2(0), maxXy), 0).rgb), isSc);
+    f16vec3 cW = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(cg + ivec2(-1,  0), ivec2(0), maxXy), 0).rgb), isSc);
+    f16vec3 cE = sanitizeCol(f16vec3(texelFetch(uSrc, clamp(cg + ivec2( 1,  0), ivec2(0), maxXy), 0).rgb), isSc);
+
+    int mx = cg.x & 7;
+    int my = cg.y & 7;
+    float autoT = 1.0;
+    float16_t autoStrength = float16_t(clamp(pc.strength, 1, 3));
+    if (autoMode) {
+        if (inBounds && cg.x > 1 && cg.x < pc.inW - 2) {
+            float16_t dxE = colorDist(cC, cE, isSc);
+            if (dxE <= float16_t(0.10)) {
+                uint q = uint(clamp(float(dxE) * 1024.0, 0.0, 102.0));
+                if (mx == 7) { atomicAdd(sSeamH, q); atomicAdd(sCntH, 0x10000u); }
+                else if (mx >= 2 && mx <= 5) { atomicAdd(sInnerH, q); atomicAdd(sCntH, 1u); }
+            }
+        }
+        if (inBounds && cg.y > 1 && cg.y < pc.inH - 2) {
+            float16_t dyS = colorDist(cC, cS, isSc);
+            if (dyS <= float16_t(0.10)) {
+                uint q = uint(clamp(float(dyS) * 1024.0, 0.0, 102.0));
+                if (my == 7) { atomicAdd(sSeamV, q); atomicAdd(sCntV, 0x10000u); }
+                else if (my >= 2 && my <= 5) { atomicAdd(sInnerV, q); atomicAdd(sCntV, 1u); }
+            }
+        }
+        barrier();
+        if (!inBounds) return;
+        float cntSH = float(sCntH >> 16);
+        float cntIH = float(sCntH & 0xffffu);
+        float cntSV = float(sCntV >> 16);
+        float cntIV = float(sCntV & 0xffffu);
+        float avgSH = float(sSeamH)  / max(cntSH, 1.0);
+        float avgIH = float(sInnerH) / max(cntIH, 1.0);
+        float avgSV = float(sSeamV)  / max(cntSV, 1.0);
+        float avgIV = float(sInnerV) / max(cntIV, 1.0);
+        float rH = avgSH / max(avgIH, 2.0);
+        float rV = avgSV / max(avgIV, 2.0);
+        float rMin = min(rH, rV);
+        float rAvg = 0.5 * (rH + rV);
+        // Require 2D 8x8 periodicity across subtle macroblock-range steps (excludes real >0.10 edges & single-axis lines).
+        autoT = (avgSH >= 4.0 && avgSV >= 4.0 && rMin >= 1.35) ? clamp((rAvg - 1.55) / 0.85, 0.0, 1.0) : 0.0;
+        if (autoT < 0.02) {
+            f16vec3 outClean = swapRB ? cC.bgr : cC;
+            imageStore(uDst, gid, vec4(vec3(outClean), 1.0));
+            return;
+        }
+        autoStrength = float16_t(1.0 + 2.0 * autoT);
+    } else if (!inBounds) {
+        return;
+    }
 
     float16_t lC = perceptLuma(cC, isSc);
     float16_t lN = perceptLuma(cN, isSc);
@@ -127,14 +192,16 @@ void main() {
 
     float16_t uiProtect = computeUiProtect(lC, lN, lS, lW, lE);
     float16_t flatAllow = float16_t(1.0) - uiProtect;
+    float16_t autoGate = autoMode ? float16_t(autoT) : float16_t(1.0);
+    flatAllow *= autoGate;
     f16vec3 col = cC;
 
+    float16_t st01 = clamp((autoStrength - float16_t(1.0)) * float16_t(0.5), float16_t(0.0), float16_t(1.0));
     // 1. H.264/HEVC 8x8 macroblock boundary deblock (horizontal & vertical 8px grid)
-    float16_t maxStep = ((strIdx == 1) ? float16_t(0.055) : ((strIdx == 2) ? float16_t(0.085) : float16_t(0.120))) * pqScale;
+    float16_t maxStep = mix(float16_t(0.055), float16_t(0.120), st01) * pqScale;
     float16_t minStep = float16_t(0.005) * pqScale;
-    float16_t dbGain  = (strIdx == 1) ? float16_t(0.32) : ((strIdx == 2) ? float16_t(0.42) : float16_t(0.50));
+    float16_t dbGain  = mix(float16_t(0.32), float16_t(0.50), st01);
 
-    int mx = gid.x & 7;
     if ((mx == 0 || mx == 7) && gid.x > 1 && gid.x < pc.inW - 2) {
         int dirX = (mx == 7) ? 1 : -1;
         f16vec3 q0 = (dirX > 0) ? cE : cW;
@@ -148,7 +215,6 @@ void main() {
         }
     }
 
-    int my = gid.y & 7;
     if ((my == 0 || my == 7) && gid.y > 1 && gid.y < pc.inH - 2) {
         int dirY = (my == 7) ? 1 : -1;
         f16vec3 q0 = (dirY > 0) ? cS : cN;
@@ -163,7 +229,7 @@ void main() {
     }
 
     // 2. Gentle 5-tap mosquito-ringing bilateral clamp in flat halos around compressed edges
-    float16_t mosqThr = ((strIdx == 1) ? float16_t(0.030) : ((strIdx == 2) ? float16_t(0.044) : float16_t(0.060))) * pqScale;
+    float16_t mosqThr = mix(float16_t(0.030), float16_t(0.060), st01) * pqScale;
     float16_t wN = float16_t(1.0) - smoothsteph(mosqThr * float16_t(0.4), mosqThr, colorDist(cN, cC, isSc));
     float16_t wS = float16_t(1.0) - smoothsteph(mosqThr * float16_t(0.4), mosqThr, colorDist(cS, cC, isSc));
     float16_t wW = float16_t(1.0) - smoothsteph(mosqThr * float16_t(0.4), mosqThr, colorDist(cW, cC, isSc));
@@ -171,7 +237,7 @@ void main() {
     float16_t wCenter = float16_t(2.0);
     float16_t wSum = wCenter + wN + wS + wW + wE;
     f16vec3 bilat = (col * wCenter + cN * wN + cS * wS + cW * wW + cE * wE) / wSum;
-    float16_t mosqBlend = ((strIdx == 1) ? float16_t(0.28) : ((strIdx == 2) ? float16_t(0.40) : float16_t(0.52))) * flatAllow;
+    float16_t mosqBlend = mix(float16_t(0.28), float16_t(0.52), st01) * flatAllow;
     col = mix(col, bilat, mosqBlend);
 
     // 2.5 Directional luma-guided 4:2:0 -> 4:4:4 chroma restoration (snaps blurred chroma perpendicular to crisp luma edge)
@@ -192,7 +258,8 @@ void main() {
             float16_t awCtr = float16_t(0.25);
             f16vec2 cocgAvg = (yccC.yz * awCtr + yzA * awA + yzB * awB) / max(awCtr + awA + awB, float16_t(1e-4));
             float16_t chromaSnapW = smoothsteph(float16_t(0.04), float16_t(0.14), lEdge)
-                                  * (float16_t(0.65) + float16_t(0.15) * float16_t(strIdx - 1))
+                                  * (float16_t(0.65) + float16_t(0.30) * st01)
+                                  * autoGate
                                   * (float16_t(1.0) - uiProtect * float16_t(0.85));
             yccC.yz = mix(yccC.yz, cocgAvg, chromaSnapW);
             col = yCoCgToRgb(yccC);
@@ -203,7 +270,7 @@ void main() {
     float parityBias = parity ? 5.588238 : 0.0;
     float ign = fract(52.9829189 * fract(dot(vec2(gid) + parityBias, vec2(0.06711056, 0.00583715))));
     float angle = ign * 6.2831853;
-    float16_t radPx = (strIdx == 1) ? float16_t(6.0) : ((strIdx == 2) ? float16_t(10.0) : float16_t(14.0));
+    float16_t radPx = mix(float16_t(6.0), float16_t(14.0), st01);
     vec2 dirA = vec2(cos(angle), sin(angle)) * float(radPx) * invSize;
     vec2 dirB = vec2(-dirA.y, dirA.x);
     vec2 uv = (vec2(gid) + 0.5) * invSize;
@@ -214,7 +281,7 @@ void main() {
     f16vec3 d3 = sanitizeCol(f16vec3(textureLod(uSrc, clamp(uv - dirB, vec2(0.0), vec2(1.0)), 0.0).rgb), isSc);
 
     float16_t darkBoost = (lC < float16_t(0.28)) ? float16_t(1.35) : float16_t(1.0);
-    float16_t debThr = ((strIdx == 1) ? float16_t(0.024) : ((strIdx == 2) ? float16_t(0.036) : float16_t(0.050))) * pqScale * darkBoost;
+    float16_t debThr = mix(float16_t(0.024), float16_t(0.050), st01) * pqScale * darkBoost;
     float16_t maxDiff = max(
         max(colorDist(cC, d0, isSc), colorDist(cC, d1, isSc)),
         max(colorDist(cC, d2, isSc), colorDist(cC, d3, isSc))
@@ -224,7 +291,7 @@ void main() {
     float16_t debW = (float16_t(1.0) - smoothsteph(debThr * float16_t(0.45), debThr, maxDiff)) *
                      (float16_t(1.0) - smoothsteph(debThr * float16_t(0.30), debThr * float16_t(0.65), avgDiff)) *
                      flatAllow;
-    float16_t debMaxBlend = (strIdx == 1) ? float16_t(0.55) : ((strIdx == 2) ? float16_t(0.72) : float16_t(0.85));
+    float16_t debMaxBlend = mix(float16_t(0.55), float16_t(0.85), st01);
     col = mix(col, avg4, debW * debMaxBlend);
 
     if (!isSc) {

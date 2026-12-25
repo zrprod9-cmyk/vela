@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "Anticheat detectado ({ac}). Ative apenas offline com anticheat desativado. Usar online pode gerar banimento.",
   "sys.selfcheckBypass": "Ignorar teste da NPU (Exp.)",
   "sys.selfcheckBypassDesc": "Força a NPU ligada mesmo se o teste inicial falhar. Seguro testar: se houver falhas, desligue para voltar à GPU.",
-  "sys.npuSelfcheckBypassNote": "O teste inicial da NPU está ignorado. Se houver falhas visuais ou instabilidade, desligue abaixo para voltar à GPU."
+  "sys.npuSelfcheckBypassNote": "O teste inicial da NPU está ignorado. Se houver falhas visuais ou instabilidade, desligue abaixo para voltar à GPU.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "Nítido · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "Equilibrado · 1440p+",
+  "npu_extra.sr.deblock.4": "Auto",
+  "target.freshViews": "Novas vistas de imagem",
+  "target.freshViewsHint": "Ajuda em jogos que piscam ou fecham ao trocar rápido de resolução (como RE Requiem ou PRAGMATA); vale no próximo início.",
+  "target.ratioOverride": "Escala de renderização",
+  "target.ratioGame": "Jogo",
+  "target.ratioOverrideHint": "Substitui o fator de escala do jogo para mais nitidez ou FPS; vale no próximo início.",
+  "npu_extra.fg.depthGuide": "FrameGen guiado por profundidade",
+  "npu_extra.fg.depthGuideHint": "Usa a profundidade da cena quando disponível para manter objetos finos mais limpos em movimento · ao vivo",
+  "npu_extra.sr.edgeAaDesc": "Suaviza serrilhados · desligado fica mais nítido e rápido"
 }

@@ -280,7 +280,7 @@
   "npu_extra.sr.sharp.1": "Low",
   "npu_extra.sr.sharp.2": "Med",
   "npu_extra.sr.sharp.3": "High",
-  "npu_extra.sr.edgeAa": "Edge smoothing",
+  "npu_extra.sr.edgeAa": "Edge Smoothing",
   "npu_extra.sr.edgeAa.0": "Off",
   "npu_extra.sr.edgeAa.1": "Pre-AA",
   "npu_extra.sr.edgeAa.2": "Pre + Post",
@@ -526,5 +526,18 @@
   "npu_extra.acOverride.warn": "Anti-cheat detected ({ac}). Only enable this override for offline single-player with anti-cheat turned off. Using overlays online can risk a ban.",
   "sys.selfcheckBypass": "Bypass NPU Self-Check (Experimental)",
   "sys.selfcheckBypassDesc": "Forces the NPU on even if startup self-check failed. Safe to try: if anything glitches, turn it off or let Vela fall back to the GPU.",
-  "sys.npuSelfcheckBypassNote": "NPU self-check is bypassed. If you see visual glitches or instability, turn off the bypass below to return to automatic GPU fallback."
+  "sys.npuSelfcheckBypassNote": "NPU self-check is bypassed. If you see visual glitches or instability, turn off the bypass below to return to automatic GPU fallback.",
+  "fastgrid.1080": "1080p",
+  "fastgrid.1080Note": "Sharp · 1440p+",
+  "fastgrid.900": "900p",
+  "fastgrid.900Note": "Balanced · 1440p+",
+  "npu_extra.sr.deblock.4": "Auto",
+  "target.freshViews": "Fresh Image Views",
+  "target.freshViewsHint": "Helps games that flicker or crash on fast resolution switches (such as RE Requiem or PRAGMATA); applies on next launch.",
+  "target.ratioOverride": "Render Scale Override",
+  "target.ratioGame": "Game",
+  "target.ratioOverrideHint": "Overrides the game's upscaler ratio for sharper or faster rendering; applies on next launch.",
+  "npu_extra.fg.depthGuide": "Depth-Guided FrameGen",
+  "npu_extra.fg.depthGuideHint": "Uses scene depth when available to keep thin objects cleaner during fast movement · live",
+  "npu_extra.sr.edgeAaDesc": "Smooth jagged edges · off is sharper and faster"
 }

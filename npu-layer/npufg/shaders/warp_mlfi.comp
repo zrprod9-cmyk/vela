@@ -514,16 +514,17 @@ void main() {
                 fl = flA;
                 flSampleUv = uvA;
                 float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-                if (!isExtrap && abs(dtHalf) > 0.20 && subgroupAny(edgeDist < 0.085)) {
-                    if (edgeDist < 0.085) {
-                        vec2 inDir = vec2(uv.x < 0.085 ? 1.0 : (uv.x > 0.915 ? -1.0 : 0.0),
-                                          uv.y < 0.085 ? 1.0 : (uv.y > 0.915 ? -1.0 : 0.0));
-                        vec2 uvIn = clamp(uv + inDir * vec2(0.065, 0.065), vec2(0.0), vec2(1.0));
+                if (!isExtrap && abs(dtHalf) > 0.20 && subgroupAny(edgeDist < 0.14)) {
+                    if (edgeDist < 0.14) {
+                        vec2 inDir = vec2(uv.x < 0.14 ? 1.0 : (uv.x > 0.86 ? -1.0 : 0.0),
+                                          uv.y < 0.14 ? 1.0 : (uv.y > 0.86 ? -1.0 : 0.0));
+                        vec2 uvIn = vec2(uv.x < 0.14 ? 0.15 : (uv.x > 0.86 ? 0.85 : uv.x),
+                                         uv.y < 0.14 ? 0.15 : (uv.y > 0.86 ? 0.85 : uv.y));
                         f16vec4 flIn = f16vec4(textureLod(uFlowTex, uvIn, 0.0));
                         vec2 vIn = vec2(flIn.zw - flIn.xy);
                         vec2 vAPxB = vec2(fl.zw - fl.xy) * texSize;
                         vec2 vInPx = vIn * texSize;
-                        if (abs(dot(vInPx, inDir)) > 12.0 && dot(vInPx, vInPx) > dot(vAPxB, vAPxB) * 2.5 + 144.0) {
+                        if (abs(dot(vInPx, inDir)) > 12.0 && dot(vInPx, vInPx) > dot(vAPxB, vAPxB) * 1.45 + 100.0) {
                             vec2 a0B, a1B;
                             computeFlowOffsets(vec4(fl), true, pc.t, a0B, a1B);
                             vec2 pA0 = uv + a0B, pA1 = uv + a1B;
@@ -533,15 +534,25 @@ void main() {
                             vec2 pIn1 = uv + (1.0 - pc.t) * vIn;
                             bool oobIn0 = (pIn0.x < 0.0 || pIn0.x > 1.0 || pIn0.y < 0.0 || pIn0.y > 1.0);
                             bool oobIn1 = (pIn1.x < 0.0 || pIn1.x > 1.0 || pIn1.y < 0.0 || pIn1.y > 1.0);
-                            if (!oobA0 && !oobA1 && (oobIn0 != oobIn1)) {
+                            if (!oobA0 && !oobA1) {
                                 f16vec3 cA0 = f16vec3(textureLod(uImg0, pA0, 0.0).rgb);
                                 f16vec3 cA1 = f16vec3(textureLod(uImg1, pA1, 0.0).rgb);
                                 float16_t errAB = max3h(abs(cA0 - cA1));
                                 if (errAB > float16_t(0.055)) {
-                                    f16vec3 cInKeep = f16vec3((oobIn0 ? textureLod(uImg1, pIn1, 0.0) : textureLod(uImg0, pIn0, 0.0)).rgb);
-                                    if (max3h(cInKeep) > float16_t(0.08) || max(max3h(cA0), max3h(cA1)) <= float16_t(0.15)) {
-                                        fl = flIn;
-                                        flSampleUv = uvIn;
+                                    if (oobIn0 != oobIn1) {
+                                        f16vec3 cInKeep = f16vec3((oobIn0 ? textureLod(uImg1, pIn1, 0.0) : textureLod(uImg0, pIn0, 0.0)).rgb);
+                                        if (max3h(cInKeep) > float16_t(0.08) || max(max3h(cA0), max3h(cA1)) <= float16_t(0.15)) {
+                                            fl = flIn;
+                                            flSampleUv = uvIn;
+                                        }
+                                    } else if (!oobIn0 && !oobIn1) {
+                                        f16vec3 cIn0 = f16vec3(textureLod(uImg0, pIn0, 0.0).rgb);
+                                        f16vec3 cIn1 = f16vec3(textureLod(uImg1, pIn1, 0.0).rgb);
+                                        float16_t errIn = max3h(abs(cIn0 - cIn1));
+                                        if (errIn < errAB * float16_t(0.55) && errIn < float16_t(0.075)) {
+                                            fl = flIn;
+                                            flSampleUv = uvIn;
+                                        }
                                     }
                                 }
                             }

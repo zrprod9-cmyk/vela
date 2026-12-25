@@ -120,9 +120,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "MANGOHUD=1" in lo1 and "-dx12" in lo1
     assert nx.status("12345")["sr_tokens_stale"] is False
     live_sr0 = open(nx.live_sr_path("12345")).read().strip()
-    assert "sr=cunny" in live_sr0 and "edgeaa=2" in live_sr0
-    assert nx.status("12345")["sr_edge_aa"] == 2
-    assert "VELA_NPUSR_EDGEAA=2" in lo1
+    assert "sr=cunny" in live_sr0 and "edgeaa=0" in live_sr0
+    assert nx.status("12345")["sr_edge_aa"] == 0
+    assert "VELA_NPUSR_EDGEAA=0" in lo1
     assert os.path.isfile(sr_man_path)
     m_sr = json.load(open(sr_man_path))
     assert m_sr["layer"]["library_path"] == os.path.join(os.path.abspath(assets), npu_extra.SR_LIB)
@@ -359,10 +359,10 @@ with tempfile.TemporaryDirectory() as tmp:
     lo_sr_0 = nx.apply("12345", lo_sr_q, sr="off")
     assert lo_sr_0 == orig and nx.status("12345", running=True)["sr_needs_restart"] is False
 
-    # ensure_live restores missing live file for enabled games (including temporal=1 and edgeaa=2!)
+    # ensure_live restores missing live file for enabled games (including temporal=1 and edgeaa=0 default!)
     nx.apply("99999", "", sr="quality", fg=True, sr_temporal=True)
     live99_sr = open(nx.live_sr_path("99999")).read()
-    assert "sr=cunny\n" in live99_sr and "temporal=1\n" in live99_sr and "edgeaa=2\n" in live99_sr, live99_sr
+    assert "sr=cunny\n" in live99_sr and "temporal=1\n" in live99_sr and "edgeaa=0\n" in live99_sr, live99_sr
     assert nx.status("99999")["sr_temporal"] is True
     # Live toggle temporal off -> writes temporal=0 immediately with zero restart
     nx.apply("99999", "", sr_temporal=False)
@@ -375,7 +375,7 @@ with tempfile.TemporaryDirectory() as tmp:
     live99 = open(nx.live_fg_path("99999")).read().strip()
     assert "fg=1" in live99 and "mult=2" in live99, live99
     live99_sr_r = open(nx.live_sr_path("99999")).read()
-    assert "sr=cunny\n" in live99_sr_r and "temporal=1\n" in live99_sr_r and "edgeaa=2\n" in live99_sr_r, live99_sr_r
+    assert "sr=cunny\n" in live99_sr_r and "temporal=1\n" in live99_sr_r and "edgeaa=0\n" in live99_sr_r, live99_sr_r
     # 1200p/1440p/1600p + Wave 2 720p/1712 CuNNy graphs & sockets recognized
     assert "cunny_m2x_720_d2s2.bin" in npu_extra.SR_CUNNY_GRAPHS and "cunny_m2x_800_d2s2.bin" in npu_extra.SR_CUNNY_GRAPHS
     assert "cunny4x32_m2x_600_d2s2.bin" in npu_extra.SR_CUNNY_GRAPHS and "cunny4x32_m15x_800_d2s3.bin" in npu_extra.SR_CUNNY_GRAPHS
@@ -401,13 +401,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert npu_extra.steam_resolution_for("cunny_hq", "600p") == "960x600"
     assert npu_extra.steam_resolution_for("cunny", "800p") == "1280x800"
 
-    # Feature 2: NPU SR live sharpness (0=Off [default with Pre+Post AA], 1=Low, 2=Medium, 3=High) & edge smoothing (0|1|2)
+    # Feature 2: NPU SR live sharpness (0=Off, 1=Low, 2=Medium, 3=High) & edge smoothing (0=Off [default], 1, 2)
     assert nx.status("88888")["sr_sharp"] == 0
-    assert nx.status("88888")["sr_edge_aa"] == 2
+    assert nx.status("88888")["sr_edge_aa"] == 0
     lo_sh = nx.apply("88888", orig, sr="cunny")
-    assert "VELA_NPUSR_SHARP=0" in lo_sh and "VELA_NPUSR_EDGEAA=2" in lo_sh
+    assert "VELA_NPUSR_SHARP=0" in lo_sh and "VELA_NPUSR_EDGEAA=0" in lo_sh
     assert "sharp=0\n" in open(nx.live_sr_path("88888")).read()
-    assert "edgeaa=2\n" in open(nx.live_sr_path("88888")).read()
+    assert "edgeaa=0\n" in open(nx.live_sr_path("88888")).read()
     for ea in (0, 1, 2):
         lo_sh = nx.apply("88888", lo_sh, sr_edge_aa=ea)
         assert f"VELA_NPUSR_EDGEAA={ea}" in lo_sh

@@ -214,10 +214,27 @@ int fsr4npu_kick_phase(fsr4npu* h, int in_slot, int out_slot, int phase) { if (h
 int fsr4npu_kick(fsr4npu* h) { if (h->kick < 0) return E_STATE; uint64_t one = 1; return efd_write(h->kick, one); }
 int fsr4npu_wait(fsr4npu* h, int timeout_ms) {
   if (h->done < 0) return E_STATE;
-  struct pollfd p[2] = {{h->done, POLLIN, 0}, {h->sock, POLLIN, 0}};
-  int pr = poll_retry(p, 2, timeout_ms); if (pr == 0) return E_TIMEOUT; if (pr < 0) return E_SYS;
-  if (p[0].revents & POLLIN) { uint64_t v = 0; ssize_t rr; do { rr = read(h->done, &v, 8); } while (rr < 0 && errno == EINTR); if (rr != 8) return E_SYS; return v == 1 ? 0 : (v >= 2 ? -(int)(v - 2) : E_PROTO); }
-  struct fsr4npu_msg m; int r = fsr4npu_raw_recv(h, &m, NULL, NULL, 0); return r ? r : (m.status ? m.status : E_PROTO); /* daemon spoke or hung up */
+  uint64_t deadline_ns = timeout_ms > 0 ? now_ns() + (uint64_t)timeout_ms * 1000000ull : 0;
+  int rem = timeout_ms;
+  for (;;) {
+    struct pollfd p[2] = {{h->done, POLLIN, 0}, {h->sock, POLLIN, 0}};
+    int pr = poll_retry(p, 2, rem); if (pr == 0) return E_TIMEOUT; if (pr < 0) return E_SYS;
+    if (p[0].revents & POLLIN) { uint64_t v = 0; ssize_t rr; do { rr = read(h->done, &v, 8); } while (rr < 0 && errno == EINTR); if (rr != 8) return E_SYS; return v == 1 ? 0 : (v >= 2 ? -(int)(v - 2) : E_PROTO); }
+    struct fsr4npu_msg m; int r = fsr4npu_raw_recv(h, &m, NULL, NULL, 0);
+    if (r) return r;
+    /* Ignore a late M_DONE(S_OK) reply from an earlier M_SET_PRIO that hit its 250ms timeout on a busy daemon. */
+    if (m.type == M_DONE && m.status == S_OK) {
+      if (timeout_ms == 0) return E_TIMEOUT;
+      if (timeout_ms > 0) {
+        uint64_t now = now_ns();
+        if (now >= deadline_ns) return E_TIMEOUT;
+        uint64_t left_ms = (deadline_ns - now + 999999ull) / 1000000ull;
+        rem = left_ms > (uint64_t)INT_MAX ? INT_MAX : (int)left_ms;
+      }
+      continue;
+    }
+    return m.status ? m.status : E_PROTO; /* daemon spoke an error or unexpected message */
+  }
 }
 int fsr4npu_reconnect(fsr4npu* h, int timeout_ms) {
   if (h->sock >= 0) { close(h->sock); h->sock = -1; }

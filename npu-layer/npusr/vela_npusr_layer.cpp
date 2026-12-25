@@ -253,7 +253,7 @@ struct LiveCfg {
   int flowMode = -1; // -1 = unspecified, 0 = auto, 1 = hq (480p), 2 = fast (240p), 3 = off
   int sharp = -1; // -1 = unspecified, 0 = off, 1 = low, 2 = medium, 3 = high
   int compare = -1; // -1 = unspecified, 0..100 = split wipe %
-  int deblock = -1; // -1 = unspecified, 0 = off, 1..3 = stream deblock/deband strength
+  int deblock = -1; // -1 = unspecified, 0 = off, 1..3 = stream deblock/deband strength, 4 = auto adaptive 8x8
 };
 
 static int parseFlowMode(const std::string& v) {
@@ -278,8 +278,9 @@ static int parseDeblockLevel(const std::string& raw) {
   }
   if (v == "0" || v == "off" || v == "none" || v == "false") return 0;
   if (v == "1" || v == "light" || v == "low" || v == "subtle") return 1;
-  if (v == "2" || v == "on" || v == "true" || v == "std" || v == "standard" || v == "med" || v == "medium" || v == "auto") return 2;
+  if (v == "2" || v == "on" || v == "true" || v == "std" || v == "standard" || v == "med" || v == "medium") return 2;
   if (v == "3" || v == "strong" || v == "high" || v == "max") return 3;
+  if (v == "4" || v == "auto" || v == "adaptive") return 4;
   return -1;
 }
 
@@ -3381,7 +3382,7 @@ static bool initSwapNpu(DevData* d, SwapState* s, const VkSwapchainCreateInfoKHR
   if (liveDeblock >= 0) {
     s->streamDeblock = liveDeblock;
   } else if (const char* de = getenv("VELA_NPUSR_DEBLOCK"); de && de[0]) {
-    s->streamDeblock = std::clamp(atoi(de), 0, 3);
+    s->streamDeblock = std::clamp(atoi(de), 0, 4);
   } else {
     s->streamDeblock = 0;
   }
@@ -3445,14 +3446,9 @@ static bool initSwapNpu(DevData* d, SwapState* s, const VkSwapchainCreateInfoKHR
   }
   if (liveFlowMode >= 0) s->flowMode = liveFlowMode;
 
-  /* Default Edge Smoothing = Pre+Post AA (edgeAA=2, +1.47 dB on TUNIC 3D diagonals!) for 2x CuNNy/CuNNy HQ,
-   * Pre-AA only (edgeAA=1) for legacy exact-2x QSR/SESR, Off otherwise. Overridable via VELA_NPUSR_EDGEAA or live file. */
-  bool exact2x = (s->hasNpuPipe && s->inW == s->netInW && s->inH == s->netInH && s->netOutW == s->netInW * 2 && s->netOutH == s->netInH * 2);
-  bool ov2x    = (s->hasNpuPipe && s->sameExtentOverride && s->netOutW == s->netInW * 2 && s->netOutH == s->netInH * 2);
-  bool isCunny = (s->hasNpuPipe && (s->srModel == "cunny" || s->srModel == "cunny_hq"));
-  s->edgeAA = (s->hasNpuPipe && !s->is900SsaaCapable)
-      ? (((exact2x || ov2x) && isCunny) ? 2 : (exact2x ? 1 : (isCunny ? 2 : 0)))
-      : ((s->srModel == "enhance" && s->inW < s->outW) ? 2 : 0);
+  /* Default Edge Smoothing = Off (0: sharp + fast pack_s2d4_fast path, skips enhance_resolve/postAaImg, -43% GPU insns).
+   * Overridable live via VELA_NPUSR_EDGEAA or live edgeaa= (1 = Pre-AA, 2 = Pre+Post AA). */
+  s->edgeAA = 0;
   s->edgeAAExplicit = false;
   s->preAAExplicit = false;
   if (const char* eaEnv = getenv("VELA_NPUSR_EDGEAA"); eaEnv && eaEnv[0]) {
@@ -4959,8 +4955,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
               s->srModel = "enhance";
               s->activeSock = (s->inW == s->outW && s->inH == s->outH) ? "enhance_0ms" : "ewa_jinc2_0ms";
               if (!s->edgeAAExplicit) {
-                s->edgeAA = (s->inW < s->outW) ? 2 : 0;
-                s->preAA = (s->edgeAA >= 1) ? 1 : 0;
+                s->edgeAA = 0;
+                s->preAA = 0;
+                if (!s->rcasExplicit) s->rcas = 2;
               }
               if (s->temporalEnabled && (!s->temporalInited || !s->hasLegacySrCur || s->dsEnhanceToSrCur.empty())) {
                 if (d->devWaitIdle) d->devWaitIdle(d->dev);
@@ -5055,12 +5052,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
             s->retryBackoffMs = 2000.0;
             s->nextRetryMs = 0.0;
             if (!s->edgeAAExplicit) {
-              bool exact2x = (s->inW == s->netInW && s->inH == s->netInH && s->netOutW == s->netInW * 2 && s->netOutH == s->netInH * 2);
-              bool ov2x    = (s->sameExtentOverride && s->netOutW == s->netInW * 2 && s->netOutH == s->netInH * 2);
-              bool isCunny = (s->srModel == "cunny" || s->srModel == "cunny_hq");
-              s->edgeAA = ((exact2x || ov2x) && isCunny) ? 2 : (exact2x ? 1 : 0);
-              s->preAA = (s->edgeAA >= 1) ? 1 : 0;
-              if (!s->rcasExplicit) s->rcas = (s->edgeAA >= 2) ? 0 : 2;
+              s->edgeAA = 0;
+              s->preAA = 0;
+              if (!s->rcasExplicit) s->rcas = 2;
             }
             if (oldNetOutW != s->netOutW || oldNetOutH != s->netOutH) {
               destroyPostAaResources(d, s);
