@@ -1,0 +1,91 @@
+# Vela on DroidDeck
+
+This branch adds DroidDeck support on top of Vela 0.34.0 and NPU package 46. It lives on the fork [randomblue24/vela](https://github.com/randomblue24/vela/tree/droiddeck), branch `droiddeck`.
+
+Vela already installs and runs on ArmadaOS. On DroidDeck the plugin installs, but the existing NPU package cannot: that package is a Linux glibc build started by systemd, and DroidDeck is a Linux guest running on Android with no systemd and no usable root.
+
+On an AYN Odin 3 in DroidDeck game mode, NPU upscaling worked after a test install. Other parts of Vela are not finished on DroidDeck yet. The Android NPU package is also not published on a GitHub release yet, so a normal **Install NPU** click cannot download it.
+
+## What we are doing
+
+Only the NPU daemon has to be an Android (Bionic) program. Games stay on whatever Proton build DroidDeck is already using. The Vulkan layer in the game talks to the daemon over abstract Unix sockets, the same protocol ArmadaOS uses.
+
+The plugin detects DroidDeck, installs an Android NPU package into `~/.local/share/vela/npu`, and starts and supervises the daemon itself. There is no systemd unit, no sudo, and no change to the DroidDeck app.
+
+DroidDeck's own NPU upscaler is a separate program. It does not start Vela's daemon, and it listens on a different socket.
+
+## Why the Armada package cannot be reused
+
+- The Armada installer expects ArmadaOS, systemd system extensions, udev, and often sudo. DroidDeck's userland reports Ubuntu and has none of those.
+- The Armada daemon and QNN libraries are glibc builds. On Android, NPU access goes through the vendor Bionic libraries `libcdsprpc.so` and the Android QNN runtime. A glibc process cannot load those.
+- DroidDeck can run host programs through `/system/bin/sh`. Apps targeting API 29 and later cannot `execve()` a binary from the app data directory, so the daemon is started through `/system/bin/linker64`.
+
+## How it works
+
+1. At startup the plugin treats the host as Android when `/system/bin/linker64`, `/system/bin/sh`, and `/system/build.prop` exist and the host is not ArmadaOS.
+2. **Install NPU** downloads `vela-npu-android-<N>.tar.gz` and its `.sha256` from the same GitHub release the plugin already uses. The archive is gzip so the plugin can unpack it with Python `tarfile`. The guest may not have zstd.
+3. The package is extracted to `~/.local/share/vela/npu`. `release.env` records `X_VELA_NPU_MODE=android`.
+4. The plugin starts `/system/bin/sh` as a supervisor. The supervisor runs `fsr4npud` through `/system/bin/linker64`, restarts it after a crash, and stops restarting after exit 2 or 4, or after a crash loop. State lives in `~/.local/share/vela/npu/run/`.
+5. The first start compiles the NPU graphs on the device. That can take several minutes. The installer waits until `@fsr4npud_` appears in `/proc/net/unix`.
+6. The guest and the Android daemon share the network namespace and the DroidDeck app user id, so the game's Vulkan layer can reach `@fsr4npud_<graph>` under any Proton.
+7. After a plugin reload or reboot, the plugin starts the daemon again unless it was stopped on purpose, unless the supervisor already gave up this boot, or unless another `fsr4npud` is already listening.
+8. Uninstall stops the supervisor and removes `~/.local/share/vela/npu`.
+
+The package carries Bionic builds of `fsr4npud`, `vela-npu-compile`, and `fsr4npu-check`, the QAIRT Android runtime, Hexagon skels, and the same graph packs as the Linux user package. It uses the device's own `/vendor/lib64/libcdsprpc.so` and DSP files. Those vendor files are not bundled.
+
+## Changes in this branch
+
+Base: Vela 0.34.0 (`351dab6`). Commit: `9e06baf`.
+
+### Daemon and package
+
+- `npu/src/fsr4npud.cpp`: on a standalone Android build, graph compile is enabled. The compiler is launched through `/system/bin/linker64`. `<sys/wait.h>` is included on Android.
+- `npu/src/CMakeLists.txt`: Android builds also produce `fsr4npu-check`, use 16 KiB page alignment, and link `fsr4npud` and `vela-npu-compile` with `--export-dynamic` so the soc_id wrappers stay visible to QNN after `dlopen`.
+- `npu/src/qnn_soc_compat.h`: the soc_id shim now applies to the Android daemon as well as the Linux daemon. QNN does not know the Odin 3 SoC id 706 (CQ8725S, Hexagon v79); the shim presents a known id.
+- `npu/mk_android_tarball.sh`: builds `vela-npu-android-46.tar.gz` from the NDK binaries, QAIRT `lib/aarch64-android`, Hexagon v73/v75/v79/v81 skels, and the graph packs. It checks the linker64 interpreter and 16 KiB LOAD alignment, and it refuses vendor device files in the archive.
+- `npu/droiddeck-probe.sh`: optional on-device check of linker64, app-data exec, abstract sockets, CDSP nodes, and vendor libraries.
+
+The Android runtime used for the test package was QAIRT 2.48.40.260702, built with NDK r30. The test archive was `vela-npu-android-46.tar.gz`, 101978176 bytes, sha256 `f776015abfada7561495ddff4d5294593a332d1829915b29141e23de031d697d`.
+
+### Plugin
+
+- `plugin/py_modules/device.py`: `android_host()` and `is_android`.
+- `plugin/py_modules/npu_android.py`: supervisor, start, stop, restart, and `ensure_running`.
+- `plugin/py_modules/npu_updater.py`: recognizes the Android release asset, verifies its sha256, extracts the gzip tarball, starts the daemon, runs the checker, and uninstalls without systemd. On an Android host it looks only for the Android package.
+- `plugin/py_modules/npu.py`: service state, self-check, and diagnostics come from the supervisor when the Android package is installed. CDSP detection also accepts `/dev/adsprpc-smd` and `/dev/adsprpc-smd-secure`.
+- `plugin/py_modules/ui_settings.py`: NPU power mode is also written where the Android supervisor reads it.
+- `plugin/py_modules/report.py`: diagnostics include the Android supervisor log.
+- `plugin/main.py`: on an Android host, creates the supervisor, starts the daemon at plugin start, and checks it again in the reconcile loop when no NPU install is running.
+- `plugin/src/index.tsx`, `plugin/src/status.ts`, and the locale files: Android install mode, uninstall, and the error `npu_upd.errNoAndroid` when the release has no Android package.
+- `plugin/tests/test_android_npu.py`: detection, supervisor, release parsing, install, and service state.
+
+ArmadaOS behavior is unchanged: an Armada host still uses the sysext or user systemd package.
+
+## Device test
+
+Tested on an AYN Odin 3 (`product:sun`, `model:Odin3`, CQ8725S, soc id 706, Hexagon v79) in DroidDeck game mode, with the NPU turned on. Stock firmware leaves the CDSP off, so the NPU has to be enabled separately. If that enable step lasts only until reboot, it has to be done again after a reboot.
+
+The handheld was running the released Vela 0.34.0 plugin, so the device test used a patched copy of that release zip, not a downgrade to the older local checkout. The Android package was copied to the device's Download folder for that test. NPU upscaling worked. Other features were not all working, and those failures have not been narrowed down yet.
+
+## Still open
+
+- Publish `vela-npu-android-46.tar.gz` and its `.sha256` on a release this plugin can download. Until that asset exists, **Install NPU** on DroidDeck fails with no Android package.
+- Point a released plugin at that asset. The plugin currently downloads only from `zrprod9-cmyk/vela` releases. This fork cannot publish to that repository.
+- Rebuild `plugin/dist/index.js` before shipping a plugin zip. The source strings are updated; the checked-in frontend bundle is whatever 0.34.0 already had.
+- Finish the DroidDeck issues that remain after the first upscaling test.
+- Decide whether this goes upstream to [zrprod9-cmyk/vela](https://github.com/zrprod9-cmyk/vela). The account used for this fork cannot push there.
+
+## Build the Android package
+
+From a Linux environment with the Android NDK, an unpacked QAIRT tree, and the graph packs:
+
+```sh
+NPUD_ANDROID_BIN=<ndk-build-dir> \
+QAIRT=<qairt/2.48.40.260702> \
+WPACKS=<folder-with-fsr4-sr-fg-anf.wpack> \
+ANDROID_NDK_HOME=<ndk> \
+OUT=<output-dir> \
+sh npu/mk_android_tarball.sh
+```
+
+The binaries must be Android `arm64-v8a` builds of `npu/src` with `FSR4NPUD_AS_LIBRARY=OFF`.
