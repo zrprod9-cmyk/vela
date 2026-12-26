@@ -4,7 +4,7 @@ This branch adds DroidDeck support on top of Vela 0.34.0 and NPU package 46. It 
 
 Vela already installs and runs on ArmadaOS. On DroidDeck the plugin installs, but the existing NPU package cannot: that package is a Linux glibc build started by systemd, and DroidDeck is a Linux guest running on Android with no systemd and no usable root.
 
-On an AYN Odin 3 in DroidDeck game mode, NPU upscaling worked after a test install. Other parts of Vela are not finished on DroidDeck yet. The Android NPU package is also not published on a GitHub release yet, so a normal **Install NPU** click cannot download it.
+On an AYN Odin 3 in DroidDeck game mode, NPU upscaling worked after a test install. Two problems remain: Frame Generation cannot be enabled, and the NPU package cannot be installed from the panel. The Android NPU package is not published on a GitHub release yet, so a normal **Install NPU** click cannot download it.
 
 ## What we are doing
 
@@ -65,14 +65,20 @@ ArmadaOS behavior is unchanged: an Armada host still uses the sysext or user sys
 
 Tested on an AYN Odin 3 (`product:sun`, `model:Odin3`, CQ8725S, soc id 706, Hexagon v79) in DroidDeck game mode, with the NPU turned on. Stock firmware leaves the CDSP off, so the NPU has to be enabled separately. If that enable step lasts only until reboot, it has to be done again after a reboot.
 
-The handheld was running the released Vela 0.34.0 plugin, so the device test used a patched copy of that release zip, not a downgrade to the older local checkout. The Android package was copied to the device's Download folder for that test. NPU upscaling worked. Other features were not all working, and those failures have not been narrowed down yet.
+The handheld was running the released Vela 0.34.0 plugin, so the device test used a patched copy of that release zip, not a downgrade to the older local checkout. The Android package was copied to the device's Download folder for that test. NPU upscaling worked.
+
+Reported after that test:
+
+1. Frame Generation cannot be enabled.
+2. The NPU package cannot be installed.
 
 ## Still open
 
 - Publish `vela-npu-android-46.tar.gz` and its `.sha256` on a release this plugin can download. Until that asset exists, **Install NPU** on DroidDeck fails with no Android package.
 - Point a released plugin at that asset. The plugin currently downloads only from `zrprod9-cmyk/vela` releases. This fork cannot publish to that repository.
 - Rebuild `plugin/dist/index.js` before shipping a plugin zip. The source strings are updated; the checked-in frontend bundle is whatever 0.34.0 already had.
-- Finish the DroidDeck issues that remain after the first upscaling test.
+- Frame Generation cannot be enabled on DroidDeck.
+- The NPU package cannot be installed from the panel. The test install used a package copied to the device, because the Android package is not on a release.
 - Decide whether this goes upstream to [zrprod9-cmyk/vela](https://github.com/zrprod9-cmyk/vela). The account used for this fork cannot push there.
 
 ## Build the Android package
