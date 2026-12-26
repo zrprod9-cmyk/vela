@@ -175,7 +175,7 @@ curl -fsSL https://github.com/zrprod9-cmyk/vela/releases/latest/download/install
 
 *(On older armadaOS builds before rootless NPU support, run the same command with `| sudo sh`. Full details and uninstall steps are in [npu/README.md](npu/README.md).)*
 
-On DroidDeck the NPU package is the Android bundle described in [docs/droiddeck.md](docs/droiddeck.md). That bundle is not on a GitHub release yet.
+On DroidDeck the NPU package is the Android bundle described in [docs/droiddeck.md](docs/droiddeck.md). That bundle is not on a GitHub release yet. On the tested Odin 3, **Install NPU** can use the package and sha256 file from the device Download folder.
 
 <details>
 <summary><b>How to use, update, and uninstall</b></summary>

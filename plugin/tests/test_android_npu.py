@@ -58,7 +58,14 @@ class FakeProcs:
 
     def popen(self, args, **kw):
         self.calls.append((args, kw))
-        return type("P", (), {"pid": 4242})()
+        self.live.add(4242)
+        cwd = kw.get("cwd")
+        if cwd:
+            run = os.path.join(cwd, "run")
+            os.makedirs(run, exist_ok=True)
+            with open(os.path.join(run, "supervisor.pid"), "w", encoding="utf-8") as f:
+                f.write("4242\n")
+        return type("P", (), {"pid": 4242, "poll": lambda self: None})()
 
 
 class TestDetection(unittest.TestCase):
@@ -104,6 +111,9 @@ class TestSupervisor(unittest.TestCase):
         s = npu_android.supervisor_script("/system/bin/linker64")
         self.assertIn("L=/system/bin/linker64\n", s)
         self.assertIn('"$L" "$D/bin/fsr4npud"', s)
+        self.assertIn('export LD_LIBRARY_PATH="$D/lib"\n', s)
+        self.assertNotIn("/system/lib64", s)
+        self.assertNotIn("/vendor/lib64", s)
         self.assertIn("L='/odd path/linker64'\n", npu_android.supervisor_script("/odd path/linker64"))
         for flag in ("--wpack-dir", "--compiler-bin", "--diag-dir", "--power-live", "--max-clients 4"):
             self.assertIn(flag, s)
@@ -250,6 +260,25 @@ class TestReleaseParsing(unittest.TestCase):
             self.assertEqual(info, {"pkg": 45, "mode": "android"})
         self.assertEqual(npu_updater.classify_error("no_android_package"), "no_android_package")
 
+    def test_local_android_package_is_preferred(self):
+        with tempfile.TemporaryDirectory() as td:
+            older = os.path.join(td, "vela-npu-android-45.tar.gz")
+            newer = os.path.join(td, "vela-npu-android-46.tar.gz")
+            _touch(older, b"old")
+            _touch(older + ".sha256", b"abc")
+            _touch(newer, b"new")
+            _touch(newer + ".sha256", b"def")
+            old_dirs = npu_updater.LOCAL_ANDROID_DIRS
+            npu_updater.LOCAL_ANDROID_DIRS = (td,)
+            try:
+                updater = npu_updater.NpuUpdater(td, log=lambda *_: None, home=td, android_daemon=object())
+                archive, sha = updater._local_android()
+                self.assertEqual(os.path.basename(archive), "vela-npu-android-46.tar.gz")
+                self.assertTrue(sha.endswith(".sha256"))
+                self.assertEqual(updater._latest_pkg(None), 46)
+            finally:
+                npu_updater.LOCAL_ANDROID_DIRS = old_dirs
+
 
 class FakeResp(io.BytesIO):
     def __init__(self, data):
@@ -268,6 +297,7 @@ class FakeDaemon:
 
     def __init__(self, td, start_ok=True, exit_rc=None):
         self.sh, self.linker = "/system/bin/sh", "/system/bin/linker64"
+        self.run_dir = td
         self.log_path = os.path.join(td, "supervisor.log")
         self.start_ok, self.exit_rc = start_ok, exit_rc
         self.running = False
@@ -376,9 +406,12 @@ class TestAndroidInstall(unittest.TestCase):
         self.assertEqual(d.events, ["stop", "start"])
         args, kw = calls[0]
         self.assertEqual(args[:2], ["/system/bin/sh", "-c"])
-        self.assertIn('$(pwd -P)/bin/fsr4npu-check', args[2])
+        self.assertIn('$(pwd -P)', args[2])
+        self.assertIn("/bin/fsr4npu-check", args[2])
+        self.assertIn('LD_LIBRARY_PATH="$D/lib"', args[2])
         self.assertEqual(args[3], "/system/bin/linker64")
         self.assertEqual(kw["cwd"], self.npu_dir)
+        self.assertNotIn("LD_LIBRARY_PATH", kw["env"])
 
     def test_npu_off_exit_4(self):
         archive = _tar_gz({"bin/fsr4npud": b"elf", "release.env": b"X_VELA_NPU_PACKAGE=45\nX_VELA_NPU_MODE=android\n"})

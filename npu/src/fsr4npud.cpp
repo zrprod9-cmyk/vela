@@ -91,6 +91,7 @@ extern "C" {
 #include <vector>
 #include <dlfcn.h>
 #ifdef __ANDROID__
+#include "qnn_android_ns.h"
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #include <linux/memfd.h>
@@ -661,6 +662,9 @@ static bool qnnOpen() {   // backend, device, power id, rpcmem: the fastrpc sess
   if (const char* mapped = velaSocCompatInit(&realSid, &why)) {
     logf("soc_id compat: real=%d -> QNN=%.*s (%s)", realSid, (int)strcspn(mapped, "\r\n"), mapped, why ? why : "compat");
   }
+#ifdef __ANDROID__
+  velaAllowVendorCdsp();
+#endif
   void* hs = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL); void* hb = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL); void* hr = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
 #ifdef FSR4NPUD_AS_LIBRARY
   gQnnSystemSo = hs; gQnnHtpSo = hb; gRpcSo = hr;

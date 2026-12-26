@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Vela-Qualcomm-QNN-linking-exception
 #include "qnn_abi_minimal.h"
 #include "qnn_soc_compat.h"
+#ifdef __ANDROID__
+#include "qnn_android_ns.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -708,6 +711,9 @@ int main(int argc, char** argv) {
     }
   }
 
+#ifdef __ANDROID__
+  velaAllowVendorCdsp();
+#endif
   void* h = dlopen(libPath.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!h) {
     std::fprintf(stderr, "FAIL: dlopen(%s): %s\n", libPath.c_str(), dlerror());

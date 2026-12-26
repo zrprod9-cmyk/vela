@@ -43,7 +43,7 @@ R="$D/run"
 mkdir -p "$R/diag" "$D/cache" || exit 1
 echo $$ > "$R/supervisor.pid"
 rm -f "$R/stop"
-export LD_LIBRARY_PATH="$D/lib:/vendor/lib64:/system/lib64"
+export LD_LIBRARY_PATH="$D/lib"
 export ADSP_LIBRARY_PATH="$D/adsp;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp;/system/lib/rfsa/adsp;/dsp"
 export VELA_NPU_POWER_MODE="${VELA_NPU_POWER_MODE:-auto}"
 export HOME="$D" TMPDIR="$R"
@@ -197,7 +197,7 @@ class AndroidNpuDaemon:
                 power_mode = None
         try:
             os.makedirs(self.run_dir, exist_ok=True)
-            for stale in (STOP_FILE, DAEMON_PID, GAVE_UP):
+            for stale in (STOP_FILE, DAEMON_PID, GAVE_UP, LAST_EXIT):
                 try:
                     os.unlink(self._p(stale))
                 except FileNotFoundError:
@@ -215,8 +215,19 @@ class AndroidNpuDaemon:
             return {"ok": False, "error": f"spawn:{e}"}
         finally:
             logf.close()
-        self.log(f"npu_android: supervisor started (pid {getattr(proc, 'pid', '?')})")
-        return {"ok": True, "started": True, "pid": getattr(proc, "pid", None)}
+        # The Android shell writes supervisor.pid only after it starts. Returning
+        # before that file exists makes the install wait decide the daemon exited.
+        deadline = time.monotonic() + 5.0
+        while True:
+            if self.supervisor_pid():
+                self.log(f"npu_android: supervisor started (pid {getattr(proc, 'pid', '?')})")
+                return {"ok": True, "started": True, "pid": getattr(proc, "pid", None)}
+            poll = getattr(proc, "poll", None)
+            if callable(poll) and poll() is not None:
+                return {"ok": False, "error": "supervisor_exited"}
+            if time.monotonic() >= deadline:
+                return {"ok": False, "error": "supervisor_did_not_start"}
+            time.sleep(0.05)
 
     def stop(self, timeout=6.0):
         """Ask the supervisor and the daemon to end (stop file + SIGTERM), SIGKILL what is left after timeout."""

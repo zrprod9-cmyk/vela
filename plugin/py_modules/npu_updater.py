@@ -64,6 +64,9 @@ _USER_SHA_RE = re.compile(r"^vela-npu-user-(\d+)\.tar\.zst\.sha256$")
 _ANDROID_ASSET_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz$")
 _ANDROID_SHA_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz\.sha256$")
 _MODE_RE = re.compile(r"^X_VELA_NPU_MODE=(\w+)\s*$", re.MULTILINE)
+# Official releases do not publish the Android bundle yet. A matching archive
+# and sha256 file in one of these folders can be installed without a download.
+LOCAL_ANDROID_DIRS = ("/sdcard/Download", "/storage/emulated/0/Download", "/storage/self/primary/Download")
 _SHA256_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
 
 
@@ -566,11 +569,43 @@ class NpuUpdater:
         with self._lock:
             return self._job["state"] == "running"
 
+    def _local_android(self):
+        """Newest local Android package and its sha256 file, or None."""
+        best = None
+        for d in LOCAL_ANDROID_DIRS:
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            for name in names:
+                m = _ANDROID_ASSET_RE.match(name)
+                if not m:
+                    continue
+                archive = os.path.join(d, name)
+                sha = archive + ".sha256"
+                if not (os.path.isfile(archive) and os.path.isfile(sha)):
+                    continue
+                pkg = int(m.group(1))
+                if best is None or pkg > best[0]:
+                    best = (pkg, archive, sha)
+        if best is None:
+            return None
+        return best[1], best[2]
+
     def _latest_pkg(self, c):
         """Newest package for this host: Android hosts only take the Android bundle (a later sysext number is no update)."""
+        if self._android is not None:
+            local = self._local_android()
+            if local:
+                m = _ANDROID_ASSET_RE.match(os.path.basename(local[0]))
+                if m:
+                    return int(m.group(1))
+            if not isinstance(c, dict):
+                return None
+            return c.get("android_pkg")
         if not isinstance(c, dict):
             return None
-        return c.get("android_pkg") if self._android is not None else c.get("pkg")
+        return c.get("pkg")
 
     def is_rootless_ready(self):
         if self._android is not None:
@@ -1128,6 +1163,11 @@ class NpuUpdater:
                 up_since = None
                 if not d.supervisor_pid():
                     rc, _ = d.last_exit()
+                    # start() waits for supervisor.pid, but a just-started shell can
+                    # still be invisible for a moment. Do not treat that as an exit.
+                    if rc is None and time.monotonic() - t0 < 5.0:
+                        time.sleep(0.05)
+                        continue
                     if rc == 4:
                         return True
                     raise RuntimeError(f"service_start_failed:fsr4npud exited {rc}")
@@ -1140,11 +1180,11 @@ class NpuUpdater:
     def _run_android_checker(self, timeout=240):
         """fsr4npu-check is Bionic too; run it through the system linker by its real path (the hook leaves argv alone)."""
         sh = self._android.sh
-        script = 'exec "$0" "$(pwd -P)/bin/fsr4npu-check" "$@"'
+        script = 'D=$(pwd -P); export LD_LIBRARY_PATH="$D/lib"; exec "$0" "$D/bin/fsr4npu-check" "$@"'
         return self._run_cmd(
             [sh, "-c", script, self._android.linker, "--name", "fsr4npud_nf4_k1h", "--runs", "5"],
             capture_output=True, text=True, timeout=timeout, cwd=self._user_dir,
-            env={"PATH": "/system/bin:/vendor/bin", "LD_LIBRARY_PATH": "/system/lib64"},
+            env={"PATH": "/system/bin:/vendor/bin"},
         )
 
     def _run_user_worker(self, android=False):
@@ -1195,6 +1235,13 @@ class NpuUpdater:
                 _emit(f"--- fsr4npud last exit: {rc} ---")
                 try:
                     with open(self._android.log_path, "r", encoding="utf-8", errors="replace") as f:
+                        for ln in f.read().splitlines()[-15:]:
+                            _emit("  " + ln)
+                except OSError:
+                    pass
+                try:
+                    daemon_log = os.path.join(getattr(self._android, "run_dir", "") or "", "diag", "daemon.log")
+                    with open(daemon_log, "r", encoding="utf-8", errors="replace") as f:
                         for ln in f.read().splitlines()[-15:]:
                             _emit("  " + ln)
                 except OSError:
@@ -1253,32 +1300,42 @@ class NpuUpdater:
                 _emit("ERROR user install paths are not configured")
                 _finish_logged("error", "no_user_dir", 1)
                 return
+            local = self._local_android() if android else None
             info = self._load_cache()
-            if not isinstance(info, dict) or not info.get(f"{kind}_url") or not info.get(f"{kind}_sha256_url"):
+            if not local and (not isinstance(info, dict) or not info.get(f"{kind}_url") or not info.get(f"{kind}_sha256_url")):
                 refreshed = self.check_latest(force=True)
                 if isinstance(refreshed, dict) and refreshed.get(f"{kind}_url"):
                     info = refreshed
-            user_url = info.get(f"{kind}_url") if isinstance(info, dict) else None
-            if not user_url or not str(user_url).startswith(EXPECTED_DOWNLOAD_ORIGIN):
+            user_url = None if local else (info.get(f"{kind}_url") if isinstance(info, dict) else None)
+            if not local and (not user_url or not str(user_url).startswith(EXPECTED_DOWNLOAD_ORIGIN)):
                 _emit(f"ERROR no {kind} NPU package in latest release")
                 _finish_logged("error", f"no_{kind}_package", 1)
                 return
-            if android and not info.get("android_sha256_url"):
+            if android and not local and not info.get("android_sha256_url"):
                 _emit("ERROR the Android NPU package has no sha256")
                 _finish_logged("error", "invalid_sha256_manifest", 1)
                 return
 
-            asset_name = info.get(f"{kind}_asset_name") or os.path.basename(user_url)
+            asset_name = os.path.basename(local[0]) if local else (info.get(f"{kind}_asset_name") or os.path.basename(user_url))
             _emit(f"== 1. downloading {kind} NPU package ({asset_name})")
             expected_sha = None
-            sha_url = info.get(f"{kind}_sha256_url")
-            if sha_url:
+            sha_url = local[1] if local else info.get(f"{kind}_sha256_url")
+            if sha_url and local:
+                with open(sha_url, "r", encoding="utf-8", errors="replace") as sf:
+                    expected_sha = parse_sha256_manifest(sf.read(), asset_name)
+                if not expected_sha:
+                    raise ValueError("invalid_sha256_manifest")
+            elif sha_url:
                 sha_raw = self._fetch_text(sha_url, timeout=20, max_bytes=64 * 1024)
                 expected_sha = parse_sha256_manifest(sha_raw.decode("utf-8", "replace"), asset_name)
                 if not expected_sha:
                     raise ValueError("invalid_sha256_manifest")
             archive_path = os.path.join(stage_dir, asset_name)
-            self._download_verified(user_url, archive_path, timeout=180, expected_sha256=expected_sha)
+            if local:
+                shutil.copyfile(local[0], archive_path)
+                verify_download(archive_path, expected_sha256=expected_sha)
+            else:
+                self._download_verified(user_url, archive_path, timeout=180, expected_sha256=expected_sha)
             if expected_sha:
                 _emit("  sha256 ok")
 
@@ -1324,9 +1381,14 @@ class NpuUpdater:
 
             # Ensure release.env records the installed package number if the archive omitted it
             rel_path = os.path.join(payload_dir, USER_RELEASE_NAME)
-            if not os.path.isfile(rel_path) and info.get(f"{kind}_pkg"):
+            local_pkg = None
+            if local:
+                m_local = _ANDROID_ASSET_RE.match(os.path.basename(local[0]))
+                if m_local:
+                    local_pkg = int(m_local.group(1))
+            if not os.path.isfile(rel_path) and (local_pkg or (isinstance(info, dict) and info.get(f"{kind}_pkg"))):
                 with open(rel_path, "w", encoding="utf-8", newline="\n") as rf:
-                    rf.write(f"X_VELA_NPU_PACKAGE={int(info[f'{kind}_pkg'])}\n")
+                    rf.write(f"X_VELA_NPU_PACKAGE={local_pkg if local_pkg else int(info[f'{kind}_pkg'])}\n")
                     if android:
                         rf.write("X_VELA_NPU_MODE=android\n")
 
