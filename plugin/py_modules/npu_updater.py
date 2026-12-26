@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-REPO = "zrprod9-cmyk/vela"
+REPO = "randomblue24/vela"
 RELEASES_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 INSTALLER_URL = f"https://github.com/{REPO}/releases/latest/download/install-vela-npu.sh"
 UNINSTALLER_URL = f"https://github.com/{REPO}/releases/latest/download/uninstall-vela-npu.sh"
@@ -64,8 +64,8 @@ _USER_SHA_RE = re.compile(r"^vela-npu-user-(\d+)\.tar\.zst\.sha256$")
 _ANDROID_ASSET_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz$")
 _ANDROID_SHA_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz\.sha256$")
 _MODE_RE = re.compile(r"^X_VELA_NPU_MODE=(\w+)\s*$", re.MULTILINE)
-# Official releases do not publish the Android bundle yet. A matching archive
-# and sha256 file in one of these folders can be installed without a download.
+# A matching Android archive and sha256 file in one of these folders can be
+# installed when the GitHub release download is unavailable.
 LOCAL_ANDROID_DIRS = ("/sdcard/Download", "/storage/emulated/0/Download", "/storage/self/primary/Download")
 _SHA256_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
 

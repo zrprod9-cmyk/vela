@@ -4,7 +4,7 @@ This branch adds DroidDeck support on top of Vela 0.34.0 and NPU package 46. It 
 
 Vela already installs and runs on ArmadaOS. On DroidDeck the plugin installs, but the existing NPU package cannot: that package is a Linux glibc build started by systemd, and DroidDeck is a Linux guest running on Android with no systemd and no usable root.
 
-On an AYN Odin 3 in DroidDeck game mode, the NPU package now installs and the daemon stays up. Frame Generation still cannot be enabled. The Android NPU package is not published on a GitHub release yet. Until that asset exists, **Install NPU** uses `vela-npu-android-<N>.tar.gz` and its `.sha256` from the device Download folder when those files are present.
+On an AYN Odin 3 in DroidDeck game mode, the NPU package now installs and the daemon stays up. Frame Generation still cannot be enabled. This fork's release publishes the plugin zip and `vela-npu-android-46.tar.gz`. **Install NPU** downloads that Android package from `randomblue24/vela`. If the release cannot be reached, it uses the same files from the device Download folder when they are present.
 
 ## What we are doing
 
@@ -23,7 +23,7 @@ DroidDeck's own NPU upscaler is a separate program. It does not start Vela's dae
 ## How it works
 
 1. At startup the plugin treats the host as Android when `/system/bin/linker64`, `/system/bin/sh`, and `/system/build.prop` exist and the host is not ArmadaOS.
-2. **Install NPU** downloads `vela-npu-android-<N>.tar.gz` and its `.sha256` from the same GitHub release the plugin already uses. If that release has no Android asset, the plugin installs the newest matching archive and sha256 file from `/sdcard/Download`, `/storage/emulated/0/Download`, or `/storage/self/primary/Download`. The archive is gzip so the plugin can unpack it with Python `tarfile`. The guest may not have zstd.
+2. **Install NPU** downloads `vela-npu-android-<N>.tar.gz` and its `.sha256` from this fork's GitHub release. If that download is unavailable, the plugin installs the newest matching archive and sha256 file from `/sdcard/Download`, `/storage/emulated/0/Download`, or `/storage/self/primary/Download`. The archive is gzip so the plugin can unpack it with Python `tarfile`. The guest may not have zstd.
 3. The package is extracted to `~/.local/share/vela/npu`. `release.env` records `X_VELA_NPU_MODE=android`.
 4. The plugin starts `/system/bin/sh` as a supervisor and waits until `supervisor.pid` exists. The supervisor runs `fsr4npud` through `/system/bin/linker64`, with `LD_LIBRARY_PATH` set only to the package `lib` directory. It restarts the daemon after a crash, and stops restarting after exit 2 or 4, or after a crash loop. State lives in `~/.local/share/vela/npu/run/`.
 5. The first start compiles the NPU graphs on the device. That can take several minutes. The installer waits until `@fsr4npud_` appears in `/proc/net/unix`.
@@ -53,7 +53,7 @@ The Android runtime used for the test package was QAIRT 2.48.40.260702, built wi
 
 - `plugin/py_modules/device.py`: `android_host()` and `is_android`.
 - `plugin/py_modules/npu_android.py`: supervisor, start, stop, restart, and `ensure_running`. `start()` waits up to 5 seconds for `supervisor.pid`, and clears the previous exit file so a new start is not treated as an immediate daemon exit.
-- `plugin/py_modules/npu_updater.py`: recognizes the Android release asset, verifies its sha256, extracts the gzip tarball, starts the daemon, runs the checker, and uninstalls without systemd. On an Android host it looks only for the Android package. The start wait does not treat a missing `supervisor.pid` as an exit during the first 5 seconds. The checker runs with the package `lib` directory on `LD_LIBRARY_PATH`. A failed start also tails `run/diag/daemon.log`. If the GitHub release has no Android asset, the updater installs a matching package from the Download folders listed above.
+- `plugin/py_modules/npu_updater.py`: recognizes the Android release asset, verifies its sha256, extracts the gzip tarball, starts the daemon, runs the checker, and uninstalls without systemd. On an Android host it looks only for the Android package. The start wait does not treat a missing `supervisor.pid` as an exit during the first 5 seconds. The checker runs with the package `lib` directory on `LD_LIBRARY_PATH`. A failed start also tails `run/diag/daemon.log`. It downloads the Android package from this fork's release, and falls back to the Download folders listed above.
 - `plugin/py_modules/npu.py`: service state, self-check, and diagnostics come from the supervisor when the Android package is installed. CDSP detection also accepts `/dev/adsprpc-smd` and `/dev/adsprpc-smd-secure`.
 - `plugin/py_modules/ui_settings.py`: NPU power mode is also written where the Android supervisor reads it.
 - `plugin/py_modules/report.py`: diagnostics include the Android supervisor log.
@@ -81,8 +81,7 @@ Frame Generation still cannot be enabled.
 
 ## Still open
 
-- Publish `vela-npu-android-46.tar.gz` and its `.sha256` on a release this plugin can download. Until that asset exists, **Install NPU** on DroidDeck uses the matching files in the device Download folder.
-- Point a released plugin at that asset. The plugin currently downloads only from `zrprod9-cmyk/vela` releases. This fork cannot publish to that repository.
+- The official Vela repository still does not publish the Android package. This fork's plugin downloads it from `randomblue24/vela` releases.
 - Rebuild `plugin/dist/index.js` before shipping a plugin zip. The source strings are updated; the checked-in frontend bundle is whatever 0.34.0 already had.
 - Frame Generation cannot be enabled on DroidDeck.
 - Decide whether this goes upstream to [zrprod9-cmyk/vela](https://github.com/zrprod9-cmyk/vela). The account used for this fork cannot push there.
