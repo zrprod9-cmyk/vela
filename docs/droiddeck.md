@@ -4,7 +4,7 @@ This branch adds DroidDeck support on top of Vela 0.34.0 and NPU package 46. It 
 
 Vela already installs and runs on ArmadaOS. On DroidDeck the plugin installs, but the existing NPU package cannot: that package is a Linux glibc build started by systemd, and DroidDeck is a Linux guest running on Android with no systemd and no usable root.
 
-On an AYN Odin 3 in DroidDeck game mode, the NPU package now installs and the daemon stays up. Frame Generation still cannot be enabled. This fork's release publishes the plugin zip and `vela-npu-android-46.tar.gz`. **Install NPU** downloads that Android package from `randomblue24/vela`. If the release cannot be reached, it uses the same files from the device Download folder when they are present.
+On an AYN Odin 3 in DroidDeck game mode, the NPU package now installs and the daemon stays up. After that install, Frame Generation also runs. This fork's release publishes the plugin zip and `vela-npu-android-46.tar.gz`. **Install NPU** downloads that Android package from `randomblue24/vela`. If the release cannot be reached, it uses the same files from the device Download folder when they are present.
 
 ## What we are doing
 
@@ -33,9 +33,21 @@ DroidDeck's own NPU upscaler is a separate program. It does not start Vela's dae
 
 The package carries Bionic builds of `fsr4npud`, `vela-npu-compile`, and `fsr4npu-check`, the QAIRT Android runtime, Hexagon skels, and the same graph packs as the Linux user package. It uses the device's own `/vendor/lib64/libcdsprpc.so` and DSP files. Those vendor files are not bundled.
 
+## Release
+
+The fork release is [Vela 0.34.0 DroidDeck](https://github.com/randomblue24/vela/releases/tag/v0.34.0). It is separate from the official Vela release.
+
+- `vela-0.34.0.zip`: the plugin to install from Decky
+- `vela-0.34.0.zip.sha256`
+- `vela-npu-android-46.tar.gz`: the Android NPU package, sha256 `20c14c4c65487b3d0fe1ed53f6cb72d11bc5767de8bd8cb31000b314b180c9c0`
+- `vela-npu-android-46.tar.gz.sha256`
+- `SHA256SUMS`
+
+On DroidDeck, enable the NPU, install the plugin zip, then use **System** → **Install NPU**. The plugin downloads the Android package from this release.
+
 ## Changes in this branch
 
-Base: Vela 0.34.0 (`351dab6`). Commit: `9e06baf`.
+Base: Vela 0.34.0 (`351dab6`). First DroidDeck commit: `9e06baf`. Later commits on `droiddeck`: `358fc88` documented the work, `50969d3` recorded the remaining problems, `82aa1d0` fixed the NPU package install, and `99b54ea` pointed **Install NPU** at this fork's release.
 
 ### Daemon and package
 
@@ -77,13 +89,12 @@ The first panel install failed with "Could not start the NPU service," including
 
 After those fixes, the install finished with the checker reporting `RESULT OK` on QNN, graph `k1h_a`, and 64 `@fsr4npud_` sockets. The reloaded plugin then reported package 46 installed in Android mode. NPU upscaling had already been observed on this device. Stock Odin 3 firmware leaves the CDSP off. The NPU was enabled separately before this test. That enable step is required for the daemon to run. It does not install Vela's package.
 
-Frame Generation still cannot be enabled.
+After the NPU package was installed, Frame Generation ran in Code Vein. The daemon loaded the RIFE graphs, served thousands of NPU jobs with no errors, and the game launch had Frame Generation enabled. The earlier failure to enable Frame Generation was the missing NPU package: without the daemon, those graphs were not available.
 
 ## Still open
 
 - The official Vela repository still does not publish the Android package. This fork's plugin downloads it from `randomblue24/vela` releases.
 - Rebuild `plugin/dist/index.js` before shipping a plugin zip. The source strings are updated; the checked-in frontend bundle is whatever 0.34.0 already had.
-- Frame Generation cannot be enabled on DroidDeck.
 - Decide whether this goes upstream to [zrprod9-cmyk/vela](https://github.com/zrprod9-cmyk/vela). The account used for this fork cannot push there.
 
 ## Build the Android package

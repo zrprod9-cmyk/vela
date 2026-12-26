@@ -148,7 +148,7 @@ Thousands of indie games, JRPGs, classics, and older PC titles have no upscaler 
 
 Requires **armadaOS** with **Decky Loader**.
 
-DroidDeck support is in progress on this fork. See [docs/droiddeck.md](docs/droiddeck.md).
+DroidDeck support is on this fork. On the tested Odin 3, the NPU package installs, NPU upscaling runs, and Frame Generation runs. See [docs/droiddeck.md](docs/droiddeck.md) and the [fork release](https://github.com/randomblue24/vela/releases/tag/v0.34.0).
 
 ---
 
