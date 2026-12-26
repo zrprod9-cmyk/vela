@@ -208,6 +208,17 @@ def parse_mesa_version(raw):
     return f"{t[0]}.{t[1]}.{t[2]}", t
 
 
+ANDROID_LINKER = "/system/bin/linker64"
+ANDROID_SH = "/system/bin/sh"
+
+
+def android_host(root="/"):
+    """True when this Linux userland runs on an Android kernel with Android's /system visible (DroidDeck, proot distros):
+    the NPU is reached through the vendor's Bionic libcdsprpc.so, not through systemd units or sysexts."""
+    j = lambda p: os.path.join(root, p.lstrip("/"))
+    return os.path.isfile(j(ANDROID_LINKER)) and os.path.isfile(j(ANDROID_SH)) and os.path.isfile(j("/system/build.prop"))
+
+
 def detect_os(root="/", runner=subprocess.run):
     """Inspect ArmadaOS build date & Mesa driver version once at startup without crashing on non-Armada hosts."""
     rel = parse_os_release(os.path.join(root, "etc", "os-release"))
@@ -229,6 +240,7 @@ def detect_os(root="/", runner=subprocess.run):
             pass
     return {
         "is_armada": is_armada,
+        "is_android": (not is_armada) and android_host(root),
         "os_name": pretty or None,
         "build_date": build_date,
         "build_str": build_str,

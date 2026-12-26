@@ -168,6 +168,13 @@ class Settings:
                 return "eco"
         return mode
 
+    def add_power_mode_path(self, path):
+        """One more live power_mode file (the Android daemon's diag dir) next to the default ones."""
+        paths = list(self._power_mode_paths if self._power_mode_paths is not None else _power_mode_paths())
+        if path not in paths:
+            paths.append(path)
+        self._power_mode_paths = paths
+
     def apply_npu_power_mode(self, battery_pct=None, discharging=None):
         eff = self.effective_npu_power_mode(battery_pct=battery_pct, discharging=discharging)
         write_power_mode_file(eff, paths=self._power_mode_paths)

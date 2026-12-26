@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(fsr4npud LANGUAGES CXX)
+project(fsr4npud LANGUAGES C CXX)
 
 option(FSR4NPUD_AS_LIBRARY "Build the embeddable daemon library" OFF)
 option(FSR4NPUD_CLEAN_QNN_ABI "Build without the QAIRT SDK headers" OFF)
@@ -24,6 +24,13 @@ else()
     add_executable(vela-npu-compile vela_npu_compile.cpp)
     target_compile_features(vela-npu-compile PRIVATE cxx_std_20)
     target_link_libraries(vela-npu-compile PRIVATE ${CMAKE_DL_LIBS})
+    add_executable(fsr4npu-check fsr4npu_check.c fsr4npu.c)
+    if(ANDROID)
+        # QNN is dlopen()ed, so its fopen/open of soc_id only reach the daemon's wrappers if those symbols are dynamic.
+        target_link_options(fsr4npud PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:--export-dynamic")
+        target_link_options(vela-npu-compile PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:--export-dynamic")
+        target_link_options(fsr4npu-check PRIVATE "LINKER:-z,max-page-size=16384")
+    endif()
 endif()
 
 target_compile_features(fsr4npud PRIVATE cxx_std_17)

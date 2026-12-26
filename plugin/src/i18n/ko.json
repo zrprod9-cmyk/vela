@@ -413,6 +413,7 @@
   "npu_upd.errDsp": "이 기기에 NPU 하드웨어 접근 권한이 없습니다. OS 업데이트가 필요할 수 있습니다.",
   "npu_upd.errBusy": "NPU가 사용 중입니다. 잠시 기다리거나 기기를 재시작 후 다시 시도하세요.",
   "npu_upd.errService": "NPU 서비스를 시작할 수 없습니다.",
+  "npu_upd.errNoAndroid": "이 릴리스에는 아직 Android(DroidDeck)용 NPU 패키지가 없습니다.",
   "npu_upd.errCheck": "새 NPU 패키지가 시작 검사를 통과하지 못했습니다.",
   "npu_upd.switchUser": "비밀번호 없는 NPU로 전환",
   "warn.armada_game_tweaks": "Armada 게임 트윅이 그래픽 실행 옵션을 덮어쓰고 있어 Vela와 충돌할 수 있습니다.",

@@ -989,6 +989,9 @@ class Reporter:
         else:
             dirs = []
             xdg = os.environ.get("XDG_RUNTIME_DIR") or (f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else None)
+            droid = getattr(getattr(self, "npu", None), "android", None)
+            if droid is not None:
+                dirs.append(droid.diag_dir())
             if self._is_user_npu():
                 if xdg:
                     dirs.append(os.path.join(xdg, "vela-npu", "diag"))
@@ -1011,6 +1014,12 @@ class Reporter:
                 out.extend(lg_txt.strip().splitlines()[-256:])
             if out:
                 break
+        droid = getattr(getattr(self, "npu", None), "android", None)
+        if diag_override is None and droid is not None:
+            sv_txt = read_text(droid.log_path, 0, 32 << 10)
+            if sv_txt and sv_txt.strip():
+                out.append(f"# === Android NPU supervisor ({droid.log_path}) ===")
+                out.extend(sv_txt.strip().splitlines()[-80:])
         return out
 
     def _unit_show_lines(self, user=False):

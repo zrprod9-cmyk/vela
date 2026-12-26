@@ -413,6 +413,7 @@
   "npu_upd.errDsp": "Este dispositivo no tiene acceso al hardware NPU. Puede requerir una actualización del sistema.",
   "npu_upd.errBusy": "La NPU está ocupada. Espera un momento o reinicia la consola.",
   "npu_upd.errService": "No se pudo iniciar el servicio NPU.",
+  "npu_upd.errNoAndroid": "Esta versión aún no tiene paquete NPU para Android (DroidDeck).",
   "npu_upd.errCheck": "El nuevo paquete NPU no superó la comprobación inicial.",
   "npu_upd.switchUser": "Cambiar a NPU sin contraseña",
   "warn.armada_game_tweaks": "Los ajustes de juegos de Armada sobrescriben opciones gráficas y pueden entrar en conflicto con Vela.",

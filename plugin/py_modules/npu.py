@@ -192,8 +192,9 @@ def _tail(path, since=0.0):
 
 # ---- the system component ---------------------------------------------------------------------------------------
 
-# Qualcomm FastRPC cDSP device nodes (Issue #10: missing when kernel/firmware lacks cDSP support)
-CDSP_NODES = ("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure")
+# Qualcomm FastRPC cDSP device nodes (Issue #10: missing when kernel/firmware lacks cDSP support); the adsprpc ones are
+# the Android kernel's (DroidDeck)
+CDSP_NODES = ("/dev/fastrpc-cdsp", "/dev/fastrpc-cdsp-secure", "/dev/adsprpc-smd", "/dev/adsprpc-smd-secure")
 
 
 def cdsp_present(nodes=CDSP_NODES):
@@ -299,8 +300,9 @@ def _units_active_batch(units, user=False):
 class Npu:
     def __init__(self, assets_dir, home, settings_dir, log=print, proc_net_unix="/proc/net/unix",
                  systemctl=unit_active, graph_dir=GRAPH_DIR, chip=None, cdsp_nodes=CDSP_NODES,
-                 user_graph_dir=None, user_lib_dir=None, user_systemctl=None):
+                 user_graph_dir=None, user_lib_dir=None, user_systemctl=None, android=None):
         self.assets = assets_dir                  # <plugin>/assets/npu
+        self.android = android  # npu_android.AndroidNpuDaemon on DroidDeck: no systemd, the plugin supervises the daemon
         # 0.8.16: device.policy() of this console's chip; None = no chip gate (behaves as on SM8550)
         self.chip = chip
         self.home = home
@@ -324,7 +326,12 @@ class Npu:
         self._unit_err_logged = None
         self._runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid() if hasattr(os, 'getuid') else 1000}"
 
+    def _android_installed(self):
+        return self.android is not None and self.android.installed()
+
     def _diag_path(self, install_mode):
+        if install_mode == "android" and self.android is not None:
+            return os.path.join(self.android.diag_dir(), "status.json")
         if install_mode == "user":
             return os.path.join(self._runtime_dir, "vela-npu", "diag", "status.json")
         return "/run/vela-npu/diag/status.json"
@@ -352,6 +359,8 @@ class Npu:
 
     def get_selfcheck_mode(self, install_mode=None):
         """Return 'off', 'fg_only', or 'auto' based on the selfcheck.conf systemd drop-in."""
+        if install_mode == "android" or (install_mode is None and self._android_installed()):
+            return self.android.get_selfcheck()
         p = self._selfcheck_conf_path(install_mode)
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
@@ -368,6 +377,12 @@ class Npu:
         """Set or clear FSR4NPUD_SELFCHECK drop-in ('auto' | 'fg_only' | 'off') and restart vela-npu.service."""
         raw = str(mode).strip().lower()
         want = raw if raw in ("fg_only", "off") else "auto"
+        if self._android_installed():
+            self.android.set_selfcheck(want)
+            self._svc = None
+            fresh = self.service(fresh=True)
+            self.log(f"npu: selfcheck mode -> {want} (android supervisor)")
+            return {"selfcheck_mode": want, "service": fresh}
         svc = self.service(fresh=True)
         install_mode = svc.get("install_mode") or ("user" if os.path.isdir(user_graph_dir(self.home)) else "sysext")
         conf = self._selfcheck_conf_path(install_mode)
@@ -462,18 +477,30 @@ class Npu:
             sysext_graphs = sysext_wpack or any(os.path.isfile(os.path.join(self._graph_dir, g)) for g in FULL_GRAPHS)
             user_graphs = user_wpack or bool(self._user_graph_dir and any(os.path.isfile(os.path.join(self._user_graph_dir, g)) for g in FULL_GRAPHS))
             install_mode = "sysext" if sysext_graphs else ("user" if user_graphs else None)
-            gdir = self._user_graph_dir if install_mode == "user" else self._graph_dir
-            pdir = os.path.join(self._graph_dir, "packs") if install_mode == "sysext" else (user_pdir if install_mode == "user" else "")
-            wpack_active = sysext_wpack if install_mode == "sysext" else (user_wpack if install_mode == "user" else False)
+            android = install_mode != "sysext" and self._android_installed()
+            if android:
+                install_mode = "android"
+                user_graphs = True
+            in_home = install_mode in ("user", "android")
+            gdir = self._user_graph_dir if in_home else self._graph_dir
+            pdir = os.path.join(self._graph_dir, "packs") if install_mode == "sysext" else (user_pdir if in_home else "")
+            wpack_active = sysext_wpack if install_mode == "sysext" else (user_wpack if in_home else False)
             anf_wpack = bool(pdir and os.path.isfile(os.path.join(pdir, "anf.wpack")))
             graphs = sysext_graphs or user_graphs
             installed = running or graphs
             # 0.8.21: a graph file of package 14 tells whose unit names apply (user-space install always uses single vela-npu.service)
             sizes_graph = wpack_active or os.path.isfile(os.path.join(gdir, SIZES_GRAPH))
-            pkg14 = True if install_mode == "user" else sizes_graph
+            pkg14 = True if in_home else sizes_graph
             units = dict.fromkeys(OLD_UNITS, UNIT) if pkg14 else OLD_UNITS
             # systemctl only when the component is there and no daemon listens: the reason for the panel
-            state = "active" if (running or fg_running) else self._unit_state(pkg14, user=(install_mode == "user")) if installed else None
+            if running or fg_running:
+                state = "active"
+            elif not installed:
+                state = None
+            elif android:
+                state = self.android.state()
+            else:
+                state = self._unit_state(pkg14, user=(install_mode == "user"))
             diag = self._read_diag_status(install_mode) if installed else {}
             fg_only = bool((not running) and fg_running and diag.get("fg_only"))
             chip_supported = self.chip is None or bool(self.chip.get("npu") or self.chip.get("fsr4"))
@@ -482,7 +509,7 @@ class Npu:
             reason = "no_cdsp" if cdsp_missing else ("fg_only" if fg_only else ("selfcheck_failed" if selfcheck_failed else None))
             qnn_ok = (
                 running
-                or (install_mode == "user" and bool(self._user_lib_dir and os.path.isfile(os.path.join(self._user_lib_dir, QNN_LIB))))
+                or (in_home and bool(self._user_lib_dir and os.path.isfile(os.path.join(self._user_lib_dir, QNN_LIB))))
                 or os.path.isfile(os.path.join(gdir, QNN_LIB))
             )
             self._svc = {"installed": installed, "running": running, "unit_state": state,
