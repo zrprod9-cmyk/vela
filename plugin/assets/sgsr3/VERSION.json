@@ -97,14 +97,14 @@
   ],
   "fsr4vk_npu": true,
   "npu_layer": "assets/npu/libVkLayer_VELA_npu.so md5 7ec286ded9df88b52632fc8dea71fee9 (VK_LAYER_VELA_npu v0.24.0: unified launcher skip, fsr4dev handshake decoupled from spoof_on, safe BDA/NV_low_latency strip, adaptive thermal + 3-tier HMX sleep, VelaVkPipeCache)",
-  "npu_fg_layer": "assets/npu/libVkLayer_VELA_npufg.so md5 8b1bfa2cd300bd3bfa526e6663cb0f16 (VK_LAYER_VELA_npufg v0.34.0: 320x192 default Quality motion model, cold-compile protocol and reconnect fixes, 4x edge sign fix, gm0_tile tightening)",
+  "npu_fg_layer": "assets/npu/libVkLayer_VELA_npufg.so md5 2488b33f9e1b9b1777e72bc818a2877e (VK_LAYER_VELA_npufg v0.34.1: high-FPS reconnect and mid-game freeze fixes, live quality switching stability, RE2/high-FPS crash fixes, cleaner automatic HUD fallback)",
   "npu_sr_layer": "assets/npu/libVkLayer_VELA_npusr.so md5 07328e5b15ae02e0162dec3bac09da3f (VK_LAYER_VELA_npusr v0.34.0: expanded stream deblock levels 0-4)",
   "fsr3_live": true,
   "dittosr_live": true,
   "vk_live": true,
   "anf_live": true,
-  "npu_system": "Vela NPU package 46 (dev fsr4npud + 2.47.0.260601)",
-  "version": "0.34.0",
-  "panel": "Vela 0.34.0: faster default Quality Frame Generation model, 4x edge handling, cold-compile and updater reliability fixes, 1080p/900p internal grid options, ratio overrides, and RE9/PRAGMATA defaults",
+  "npu_system": "Vela NPU package 47 (dev fsr4npud + 2.47.0.260601)",
+  "version": "0.34.1",
+  "panel": "Vela 0.34.1: Frame Generation Ultra high-FPS reconnect and freeze fixes, smooth live quality switching, RE2/high-FPS/Windows launch fixes, NPU updater daemon-stop fix, clearer latency descriptions, and Retroid Pocket Duo NPU Package 47 compatibility",
   "staticfsr": "dxgi.dll md5 368126979d65b08504bebefd5e43b781 (the Resident Evil 4 FSR 2 interceptor, built from interceptor/ of the Vela repository: Level-A hardening, g_cal bounds fix, compute-only dummy root signature)"
 }

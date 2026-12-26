@@ -863,6 +863,9 @@ struct FgSwapState {
   bool activeStacked224 = false;
   bool activeUltra448 = false;
   bool activeUltraZL288 = false;
+  bool ultraFallbackLatched = false;
+  bool ultraFallbackWant448 = false;
+  bool ultraFallbackWantZL288 = false;
   bool zlHighFpsLatched = false;
   double lastUltraSwapMs = 0.0;
   std::string fusedSockName;
@@ -1020,6 +1023,8 @@ struct FgSwapState {
   uint64_t lastTargetVbNs = 0;
   std::atomic<uint64_t> lastSubmittedPid{0};
   std::atomic<uint64_t> lastSubmittedPid2{0};
+  std::atomic<bool> loggedWaitForPresentWatchdog{false};
+  std::atomic<bool> loggedWaitForPresent2Watchdog{false};
 
   std::atomic<int> lastPresErr{(int)VK_SUCCESS};
   std::atomic<bool> swapchainInvalid{false};
@@ -1230,6 +1235,9 @@ struct FgSwapState {
   int hudlessRejectStreak = 0;
   int hudlessZeroDiffStreak = 0;
   bool loggedHudlessReject = false;
+  uint32_t hudlessProbeSteps = 0;
+  bool hudAutoExhausted = false;
+  bool loggedHudAutoExhausted = false;
   VkImage abHlConvImg[2]{};
   VkDeviceMemory abHlConvMem[2]{};
   uint32_t abHlConvW = 0, abHlConvH = 0;
@@ -1238,7 +1246,7 @@ struct FgSwapState {
   VkCommandBuffer cbWarp[4]{};
   VkFence fencePack[3]{};
   VkFence fenceWarp[4]{};
-  bool packInFlight[3]{false, false, false};
+  std::atomic<bool> packInFlight[3]{{false}, {false}, {false}};
   bool warpInFlight[4]{false, false, false, false};
 
   /* GPU FP16 Stage 1 -> Stage 3 bridge (and in-cbPack GameMV GPU bridge!) */
@@ -1675,6 +1683,7 @@ struct DevData {
   };
   struct RgRenderPassMeta {
     std::vector<VkAttachmentLoadOp> attDepthLoadOps;
+    std::vector<VkImageLayout> attFinalLayouts;
     std::vector<RgSubpassMeta> subpasses;
   };
   struct RgPipeMeta {
@@ -1696,6 +1705,7 @@ struct DevData {
     uint32_t curW = 0, curH = 0;
     VkFormat curFmt = VK_FORMAT_UNDEFINED;
     VkImageUsageFlags curUsage = 0;
+    VkImageLayout curColorFinalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     bool curIsSwapchain = false;
     VkImage curMsaaCandidate = VK_NULL_HANDLE;
     VkImage lastMsaaColorImg = VK_NULL_HANDLE;
@@ -1709,6 +1719,7 @@ struct DevData {
     VkImage deferredCapImg = VK_NULL_HANDLE;
     uint32_t deferredCapW = 0, deferredCapH = 0;
     VkFormat deferredCapFmt = VK_FORMAT_UNDEFINED;
+    VkImageLayout deferredCapLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     int32_t deferredVpX = 0, deferredVpY = 0;
     uint32_t deferredVpW = 0, deferredVpH = 0;
     uint32_t deferredPassSeq = 0;
@@ -1726,6 +1737,7 @@ struct DevData {
     VkFormat curDepthFmt = VK_FORMAT_UNDEFINED;
     VkImageUsageFlags curDepthUsage = 0;
     VkImageLayout curDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    VkImageLayout curDepthFinalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     bool curDepthClearKnown = false;
     bool curDepthRev = false;
     uint32_t bestDepthDraws = 0;
@@ -2880,6 +2892,7 @@ static void runMlfiPipeline(FgSwapState* s, int pair, int npuSlot, bool waitFenc
   if (waitFenceFirst) {
     if (s->d->waitFences(s->d->dev, 1, &s->fencePack[inSl], VK_TRUE, 1000000000ULL) != VK_SUCCESS) rc = -2;
     else {
+      s->packInFlight[inSl].store(false, std::memory_order_release);
       if (packGen > 0ULL) advanceAtomicMax(s->packFenceDoneGen[inSl], packGen);
       gpuDoneMs = now_ms();
       if (s->packSubmitMs[inSl] > 0.0) gpuQMs = gpuDoneMs - s->packSubmitMs[inSl];
@@ -3883,11 +3896,11 @@ static void presenterLoop(FgSwapState* s) {
     }
     if (s->crtBeamEnabled && s->crtRefreshActive && s->pCrtBeam != VK_NULL_HANDLE && !job.nativePassthrough && q != VK_NULL_HANDLE &&
         (s->canDirectWarp || s->genView[0] != VK_NULL_HANDLE)) {
-      if (s->packInFlight[p]) {
-        if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS && job.packGen > 0ULL) {
-          advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+      if (s->packInFlight[p].load(std::memory_order_acquire)) {
+        if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS) {
+          if (job.packGen > 0ULL) advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+          s->packInFlight[p].store(false, std::memory_order_release);
         }
-        s->packInFlight[p] = false;
       }
       if (s->cw && job.cwSeq > 0ULL) cwAdvanceMax(s->cw->fgNpuDoneSeq, s->cw->fgNpuFutex, job.cwSeq);
 
@@ -4080,11 +4093,11 @@ static void presenterLoop(FgSwapState* s) {
     double s3Pass0Ms = 0.0;
     double jobGpuDoneMs = job.kickMs;
     if (nWarp == 0 || job.nativePassthrough) {
-      if (s->packInFlight[p]) {
-        if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS && job.packGen > 0ULL) {
-          advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+      if (s->packInFlight[p].load(std::memory_order_acquire)) {
+        if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS) {
+          if (job.packGen > 0ULL) advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+          s->packInFlight[p].store(false, std::memory_order_release);
         }
-        s->packInFlight[p] = false;
       }
       if (s->cw && job.cwSeq > 0ULL) cwAdvanceMax(s->cw->fgNpuDoneSeq, s->cw->fgNpuFutex, job.cwSeq);
       canWarp = false;
@@ -4102,11 +4115,11 @@ static void presenterLoop(FgSwapState* s) {
         }
       }
       if (zlSkipNpu) {
-        if (s->packInFlight[p]) {
-          if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS && job.packGen > 0ULL) {
-            advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+        if (s->packInFlight[p].load(std::memory_order_acquire)) {
+          if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS) {
+            if (job.packGen > 0ULL) advanceAtomicMax(s->packFenceDoneGen[p], job.packGen);
+            s->packInFlight[p].store(false, std::memory_order_release);
           }
-          s->packInFlight[p] = false;
         }
         if (s->cw && job.cwSeq > 0ULL) cwAdvanceMax(s->cw->fgNpuDoneSeq, s->cw->fgNpuFutex, job.cwSeq);
         canWarp = false;
@@ -5752,8 +5765,18 @@ static void presenterLoop(FgSwapState* s) {
           }
           if (s->hudOffset == 0 && s->hudlessRejectStreak >= 3) {
             int nPasses = std::max(1, d->rgPrevFullResPasses);
-            int nextP = (d->rgAutoProbeBack.load(std::memory_order_relaxed) + 1) % nPasses;
-            d->rgAutoProbeBack.store(nextP, std::memory_order_release);
+            s->hudlessProbeSteps++;
+            if (s->blindHudEnabled && s->hudlessProbeSteps >= (uint32_t)std::max(4, nPasses * 2)) {
+              s->hudAutoExhausted = true;
+              d->rgHudAuto.store(false, std::memory_order_release);
+              if (!s->loggedHudAutoExhausted) {
+                s->loggedHudAutoExhausted = true;
+                LOGF("Auto-HUDless exhausted %d passes -> staying on BlindHUD", nPasses);
+              }
+            } else {
+              int nextP = (d->rgAutoProbeBack.load(std::memory_order_relaxed) + 1) % nPasses;
+              d->rgAutoProbeBack.store(nextP, std::memory_order_release);
+            }
             s->hudlessRejectStreak = 0;
             s->hlChkFrameCtr = 0;
           }
@@ -5762,8 +5785,18 @@ static void presenterLoop(FgSwapState* s) {
             s->hudlessSanityOk = false;
             if (s->hudOffset == 0) {
               int nPasses = std::max(1, d->rgPrevFullResPasses);
-              int nextP = (d->rgAutoProbeBack.load(std::memory_order_relaxed) + 1) % nPasses;
-              d->rgAutoProbeBack.store(nextP, std::memory_order_release);
+              s->hudlessProbeSteps++;
+              if (s->blindHudEnabled && s->hudlessProbeSteps >= (uint32_t)std::max(4, nPasses * 2)) {
+                s->hudAutoExhausted = true;
+                d->rgHudAuto.store(false, std::memory_order_release);
+                if (!s->loggedHudAutoExhausted) {
+                  s->loggedHudAutoExhausted = true;
+                  LOGF("Auto-HUDless exhausted %d passes -> staying on BlindHUD", nPasses);
+                }
+              } else {
+                int nextP = (d->rgAutoProbeBack.load(std::memory_order_relaxed) + 1) % nPasses;
+                d->rgAutoProbeBack.store(nextP, std::memory_order_release);
+              }
               s->hudlessZeroDiffStreak = 0;
               s->hlChkFrameCtr = 0;
             }
@@ -6896,6 +6929,7 @@ static void outPresenterLoop(FgSwapState* s) {
               s->obsWinCnt = 0;
               s->obsWinIdx = 0;
               s->obsHigherCnt = 0;
+              LOGF("VK_EXT_present_timing refresh cycle updated: %.1fHz", 1e9 / (double)tp.refreshDuration);
             }
             s->refreshIntervalNs = tp.refreshInterval;
             if (s->vrrEnvOverride < 0) {
@@ -7043,7 +7077,8 @@ static void outPresenterLoop(FgSwapState* s) {
         }
       }
       /* Non-blocking VK_KHR_present_wait2 scanout probe: feeds real compositor scanout timestamps into phiNs/anchorNs! */
-      if (s->swapHasPresentId2 && s->swapHasPresentWait2 && d->waitForPresent2 && s->prevPresentedLayerPid2 > 0) {
+      if (s->swapHasPresentId2 && s->swapHasPresentWait2 && d->waitForPresent2 && s->prevPresentedLayerPid2 > 0 &&
+          !s->presentTimingActive && !s->displayTimingActive && s->lastSubmittedPid2.load(std::memory_order_relaxed) == 0) {
         VelaPresentWait2InfoKHR w2{kStPresentWait2InfoKhr, nullptr, s->prevPresentedLayerPid2, 0ULL};
         if (d->waitForPresent2(d->dev, s->sc, &w2) == VK_SUCCESS) {
           uint64_t scanNs = now_ns();
@@ -7422,7 +7457,9 @@ static double waitPresSlotFree(FgSwapState* s, int slot) {
   std::unique_lock<std::mutex> lk(s->presMu);
   int maxQueuedReal = (s->fgLatencyMode != 2 && s->fgMult >= 2)
       ? 1
-      : std::clamp((int)s->realImgs.size() - 4, 1, s->packRingDepth);
+      : ((s->realImgs.size() <= 7)
+          ? std::clamp((int)s->realImgs.size() - 5, 1, 2)
+          : std::clamp((int)s->realImgs.size() - 4, 1, s->packRingDepth));
   int cap = std::clamp(maxQueuedReal, 1, FgSwapState::kPresQCap);
   auto slotAndHistFree = [&]() {
     return !s->presSlotBusy[slot] && s->presCnt < cap && (s->presCnt + (s->presBusy ? 1 : 0) < 3);
@@ -7858,7 +7895,7 @@ static int parseDepthGuideModeStr(const char* v) {
 
 static void syncRgDeviceFlags(DevData* d, FgSwapState* s) {
   if (!d || !s) return;
-  bool hudA = s->hudAutoEnabled && s->active;
+  bool hudA = s->hudAutoEnabled && s->active && !s->hudAutoExhausted;
   bool rgOn = s->active;
   bool needAutoDep = s->active && s->depthGuideEnabled && (s->flowW > 0u && s->flowH > 0u) &&
                      (s->depthGuideMode != 2 || (s->flowW >= 240u && s->flowH >= 135u)) &&
@@ -7997,7 +8034,15 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
       s->d->reflexAllowed.store(rOn, std::memory_order_release);
       if (!rOn) s->d->reflexActive.store(false, std::memory_order_release);
     }
-    if (ex.hudAuto >= 0) s->hudAutoEnabled = (ex.hudAuto != 0);
+    if (ex.hudAuto >= 0) {
+      bool newHa = (ex.hudAuto != 0);
+      if (newHa != s->hudAutoEnabled) {
+        s->hudlessProbeSteps = 0;
+        s->hudAutoExhausted = false;
+        s->loggedHudAutoExhausted = false;
+      }
+      s->hudAutoEnabled = newHa;
+    }
     if (ex.blindHud >= 0 && (ex.blindHud != 0) != s->blindHudEnabled) {
       s->blindHudEnabled = (ex.blindHud != 0);
       s->bhNeedReset = true;
@@ -8011,6 +8056,9 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
         s->hudlessRejectStreak = 0;
         s->hudlessZeroDiffStreak = 0;
         s->hlChkFrameCtr = 0;
+        s->hudlessProbeSteps = 0;
+        s->hudAutoExhausted = false;
+        s->loggedHudAutoExhausted = false;
       }
       s->hudOffset = ex.hudOffset;
     }
@@ -8039,6 +8087,7 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
       s->liveLatencyOpt = lt;
       if (lt != s->fgLatencyMode) {
         s->fgLatencyMode = lt;
+        s->ultraFallbackLatched = false;
         s->jitCtrlMs = 0.0;
         {
           std::lock_guard<std::mutex> olk(s->outMu);
@@ -8065,9 +8114,13 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
         LOGF("LIVE MINI OVERLAY = %d", s->overlayMode);
       }
     }
-    if (fq >= 0) s->liveFgQuality = fq;
+    if (fq >= 0) {
+      if (fq != s->liveFgQuality) s->ultraFallbackLatched = false;
+      s->liveFgQuality = fq;
+    }
     if (tf >= 0 && tf != s->targetFps) {
       s->targetFps = tf;
+      s->ultraFallbackLatched = false;
       s->pllInit = false;
       s->nearTargetNative = false;
       s->nearTargetEnterStartMs = 0.0;
@@ -8096,6 +8149,7 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
     if (ml == 0) {
       if (!s->autoMult) {
         s->autoMult = true;
+        s->ultraFallbackLatched = false;
         s->activeAutoMult = std::clamp(s->fgMult, 2, 3);
         s->fgMult = s->activeAutoMult;
         s->autoMultCondStartMs = 0.0;
@@ -8106,8 +8160,10 @@ static bool pollLiveFg(FgSwapState* s, bool force) {
         LOGF("LIVE MULT = auto (2x/3x adaptive, starting at %dx)", s->fgMult);
       }
     } else if (ml >= 2) {
+      int clampedMl = std::clamp(ml, 2, 4);
+      if (s->autoMult || clampedMl != s->fgMult) s->ultraFallbackLatched = false;
       s->autoMult = false;
-      s->fgMult = std::clamp(ml, 2, 4);
+      s->fgMult = clampedMl;
       s->activeAutoMult = std::clamp(s->fgMult, 2, 3);
       s->autoMultPromoCheckMs = 0.0;
       s->autoMultExtCapLock = false;
@@ -8360,6 +8416,9 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->hudlessRejectStreak = 0;
   s->hudlessZeroDiffStreak = 0;
   s->loggedHudlessReject = false;
+  s->hudlessProbeSteps = 0;
+  s->hudAutoExhausted = false;
+  s->loggedHudAutoExhausted = false;
   for (int ci = 0; ci < 2; ci++) {
     if (s->abHlConvImg[ci]) { d->destroyImage(d->dev, s->abHlConvImg[ci], nullptr); s->abHlConvImg[ci] = VK_NULL_HANDLE; }
     if (s->abHlConvMem[ci]) { d->freeMem(d->dev, s->abHlConvMem[ci], nullptr); s->abHlConvMem[ci] = VK_NULL_HANDLE; }
@@ -8383,7 +8442,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
     advanceAtomicMax(s->packFenceDoneGen[i], s->packSubmitGen[i].load(std::memory_order_acquire));
     if (s->fencePack[i]) { d->destroyFence(d->dev, s->fencePack[i], nullptr); s->fencePack[i] = VK_NULL_HANDLE; }
     s->cbPack[i] = VK_NULL_HANDLE;
-    s->packInFlight[i] = false;
+    s->packInFlight[i].store(false, std::memory_order_release);
     s->packSubmitMs[i] = 0.0;
     s->packTsValid[i] = false;
   }
@@ -8768,6 +8827,9 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->activeStacked224 = false;
   s->activeUltra448 = false;
   s->activeUltraZL288 = false;
+  s->ultraFallbackLatched = false;
+  s->ultraFallbackWant448 = false;
+  s->ultraFallbackWantZL288 = false;
   s->npuConsecFails = 0;
   s->npuReconnectNeeded.store(false, std::memory_order_release);
   s->presWantGen.store(false, std::memory_order_release);
@@ -8782,7 +8844,7 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->presStop = false; s->presBusy = false; s->presHead = 0; s->presCnt = 0;
   s->presSlotBusy[0] = s->presSlotBusy[1] = s->presSlotBusy[2] = false;
   s->packRingDepth = 2;
-  s->outStop = false; s->outBusy = false; s->outFlushNow = false;
+  s->outBusy = false; s->outFlushNow = false;
   for (int i = 0; i < 4; i++) {
     s->outSlotBusy[i] = false;
     s->warpSlotNpuO[i] = -1;
@@ -8801,6 +8863,8 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->loggedReflexSkip = false;
   s->lastSubmittedPid.store(0, std::memory_order_relaxed);
   s->lastSubmittedPid2.store(0, std::memory_order_relaxed);
+  s->loggedWaitForPresentWatchdog.store(false, std::memory_order_relaxed);
+  s->loggedWaitForPresent2Watchdog.store(false, std::memory_order_relaxed);
   s->lastPresErr.store((int)VK_SUCCESS, std::memory_order_relaxed);
   s->swapchainInvalid.store(false, std::memory_order_relaxed);
   s->sumHoldMs = 0.0; s->emaTotalHoldMs = 0.0; s->holdCnt = 0; s->sumFgHoldMs = 0.0; s->emaFgHoldMs = 0.0; s->fgHoldCnt = 0; s->sumGenHoldMs = 0.0; s->genHoldCnt = 0; s->sumPresWait = 0.0;
@@ -8813,7 +8877,12 @@ static void teardownFgResources(DevData* d, FgSwapState* s) {
   s->ddPValid = false; s->lastGmRW = 0; s->lastGmRH = 0; s->lastGmMvW = 0; s->lastGmMvH = 0; s->lastGmRev = -1; s->lastGmFlip = -1;
   s->useS3_320 = false; s->s3W = 480; s->s3H = 270; s->s3HPad = 272;
   s->lazyS3Sock.clear(); s->lazyS3RetryAfterMs = 0.0; s->lazyS3BackoffMs = 2000.0; s->lazyS3FailCount = 0;
-  s->active = false;
+  {
+    std::lock_guard<std::mutex> olk(s->outMu);
+    s->active = false;
+    s->outStop = false;
+  }
+  s->outCv.notify_all();
   s->appliedHiprio = -1;
   s->wantHiprio.store(-1, std::memory_order_release);
   if (s->cw) {
@@ -9657,6 +9726,9 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
     if (ex.crtBeam >= 0) s->crtBeamEnabled = (ex.crtBeam != 0);
     if (ex.reflex >= 0 && d) d->reflexAllowed.store(ex.reflex != 0, std::memory_order_release);
     if (ex.hudAuto >= 0) s->hudAutoEnabled = (ex.hudAuto != 0);
+    s->hudlessProbeSteps = 0;
+    s->hudAutoExhausted = false;
+    s->loggedHudAutoExhausted = false;
     if (ex.blindHud >= 0) s->blindHudEnabled = (ex.blindHud != 0);
     if (ex.hudOffset >= 0) {
       if (ex.hudOffset != s->hudOffset && s->d) {
@@ -9747,10 +9819,6 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   bool allowZlFps288 = !(s->baseFpsCap > 0 && s->baseFpsCap <= 45);
   if (!allowZlFps288) {
     s->zlHighFpsLatched = false;
-  } else if (s->realFrames >= 60 && s->emaFrameMs > 1.0) {
-    double estFps = 1000.0 / s->emaFrameMs;
-    if (!s->zlHighFpsLatched && estFps > 54.0) s->zlHighFpsLatched = true;
-    else if (s->zlHighFpsLatched && estFps < 38.0) s->zlHighFpsLatched = false;
   }
   bool ultraZLStacked288 = (wantQualityTier == 2) && (s->fgLatencyMode == 1) &&
                            (srStacked || (allowZlFps288 && s->zlHighFpsLatched));
@@ -9836,6 +9904,24 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
     if (!s->hasFusedNpu && !firstTimedOut && allowShortWait && !fusedCands.empty() && isNpuExactSockListening(fusedCands[0])) {
       s->hasFusedNpu = tryConnectFused(fusedCands[0], 200);
     }
+  }
+  if (s->hasFusedNpu && wantQualityTier == 2 && !(fusedEnv && fusedEnv[0])) {
+    bool gotZL288 = (s->fusedSockName.find("320x192") != std::string::npos) ||
+                    (s->fusedSockName.find("288x160") != std::string::npos);
+    bool got448 = (s->fusedSockName.find("448x256") != std::string::npos);
+    bool got576 = (s->fusedSockName.find("576x320") != std::string::npos);
+    bool gotDesired = ultraZLStacked288 ? gotZL288 : (ultraUse448 ? got448 : got576);
+    if (!gotDesired) {
+      s->activeUltraZL288 = gotZL288;
+      s->activeUltra448 = got448 || gotZL288;
+      s->ultraFallbackLatched = true;
+      s->ultraFallbackWant448 = ultraUse448;
+      s->ultraFallbackWantZL288 = ultraZLStacked288;
+    } else {
+      s->ultraFallbackLatched = false;
+    }
+  } else {
+    s->ultraFallbackLatched = false;
   }
   // Serialize device queues when a background thread submits/presents (1-frame presenter, pacerThread, or non-fused GPU bridge).
   if (eff1F || (s->gpuBridge && !s->hasFusedNpu) || s->useHeldReal) d->useQueueMu.store(true, std::memory_order_release);
@@ -11455,7 +11541,7 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
   VkSemaphoreCreateInfo smci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
   for (int i = 0; i < 3; i++) {
     d->createFence(d->dev, &fci, nullptr, &s->fencePack[i]);
-    s->packInFlight[i] = false;
+    s->packInFlight[i].store(false, std::memory_order_release);
     s->packSubmitMs[i] = 0.0;
     s->packTsValid[i] = false;
     d->createSem(d->dev, &smci, nullptr, &s->semReal[i]);
@@ -11538,7 +11624,7 @@ static bool initFgNpu(DevData* d, FgSwapState* s, bool allowShortWait = true) {
     s->presStop = false; s->presBusy = false; s->presHead = 0; s->presCnt = 0;
     s->presSlotBusy[0] = s->presSlotBusy[1] = s->presSlotBusy[2] = false;
     s->outStop = false; s->outBusy = false; s->outFlushNow = false;
-    s->outSlotBusy[0] = s->outSlotBusy[1] = false;
+    for (int i = 0; i < 4; i++) s->outSlotBusy[i] = false;
     s->subOutHead = 0; s->subOutCnt = 0; s->subOutParity = 0; s->presentSeq = 0;
     s->nextSlotTargetNs = 0; s->lastTargetVbNs = 0;
     s->prevDtVrrNs = 0; s->inLfcZone = false; s->lfcDipStartMs = 0.0; s->lfcExitStartMs = 0.0;
@@ -12376,6 +12462,34 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_AcquireNextImage(VkDevice dev, VkSwapch
   uint64_t tStart = now_ns();
   uint64_t rem = timeout;
   while (true) {
+    if (s->swapchainInvalid.load(std::memory_order_acquire)) {
+      int err = s->lastPresErr.load(std::memory_order_acquire);
+      addFrameAppWait(s.get(), now_ms() - tWait0);
+      return (err != (int)VK_SUCCESS) ? (VkResult)err : VK_ERROR_OUT_OF_DATE_KHR;
+    }
+    bool stopNow = false;
+    bool activeNow = false;
+    {
+      std::lock_guard<std::mutex> olk(s->outMu);
+      stopNow = s->outStop;
+      activeNow = s->active;
+    }
+    if (!activeNow) {
+      VkResult r = d->acquireNextImage(dev, sc, rem, sem, fence, pIdx);
+      if (s->virtActive) mapFgAcquiredIndexToVirt(d, s.get(), r, pIdx);
+      addFrameAppWait(s.get(), now_ms() - tWait0);
+      return r;
+    }
+    if (stopNow) {
+      struct timespec ts{0, 2000000};
+      nanosleep(&ts, nullptr);
+      if (timeout != UINT64_MAX) {
+        uint64_t elapsed = now_ns() - tStart;
+        if (elapsed >= timeout) { addFrameAppWait(s.get(), now_ms() - tWait0); return VK_TIMEOUT; }
+        rem = timeout - elapsed;
+      }
+      continue;
+    }
     /* B4 fg_2x priority gate: yield up to 2 ms so presThread wins genIdx before app grabs another real slot! */
     if (timeout > 0 && s->presWantGen.load(std::memory_order_acquire)) {
       std::unique_lock<std::mutex> olk(s->outMu);
@@ -12442,6 +12556,36 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_AcquireNextImage2(VkDevice dev, const V
   uint64_t tStart = now_ns();
   uint64_t rem = timeout;
   while (true) {
+    if (s->swapchainInvalid.load(std::memory_order_acquire)) {
+      int err = s->lastPresErr.load(std::memory_order_acquire);
+      addFrameAppWait(s.get(), now_ms() - tWait0);
+      return (err != (int)VK_SUCCESS) ? (VkResult)err : VK_ERROR_OUT_OF_DATE_KHR;
+    }
+    bool stopNow = false;
+    bool activeNow = false;
+    {
+      std::lock_guard<std::mutex> olk(s->outMu);
+      stopNow = s->outStop;
+      activeNow = s->active;
+    }
+    if (!activeNow) {
+      VkAcquireNextImageInfoKHR infoRem = *pInfo;
+      infoRem.timeout = rem;
+      VkResult r = d->acquireNextImage2(dev, &infoRem, pIdx);
+      if (s->virtActive) mapFgAcquiredIndexToVirt(d, s.get(), r, pIdx);
+      addFrameAppWait(s.get(), now_ms() - tWait0);
+      return r;
+    }
+    if (stopNow) {
+      struct timespec ts{0, 2000000};
+      nanosleep(&ts, nullptr);
+      if (timeout != UINT64_MAX) {
+        uint64_t elapsed = now_ns() - tStart;
+        if (elapsed >= timeout) { addFrameAppWait(s.get(), now_ms() - tWait0); return VK_TIMEOUT; }
+        rem = timeout - elapsed;
+      }
+      continue;
+    }
     if (timeout > 0 && s->presWantGen.load(std::memory_order_acquire)) {
       std::unique_lock<std::mutex> olk(s->outMu);
       s->outCv.wait_for(olk, std::chrono::milliseconds(2), [&] {
@@ -12727,6 +12871,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_WaitForPresentKHR(VkDevice dev, VkSwapc
   }
   uint64_t tStart = now_ns();
   uint64_t rem = timeout;
+  uint64_t lastSeq = 0;
+  uint32_t stalledSlices = 0;
+  if (timeout == UINT64_MAX) {
+    std::lock_guard<std::mutex> olk(s->outMu);
+    lastSeq = s->presentSeq;
+  }
   while (true) {
     if (s->swapchainInvalid.load(std::memory_order_acquire)) {
       int err = s->lastPresErr.load(std::memory_order_acquire);
@@ -12740,6 +12890,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_WaitForPresentKHR(VkDevice dev, VkSwapc
       uint64_t elapsed = now_ns() - tStart;
       if (elapsed >= timeout) { addFrameAppWait(s.get(), now_ms() - tWait0); return VK_TIMEOUT; }
       rem = timeout - elapsed;
+    } else {
+      uint64_t curSeq = 0;
+      {
+        std::lock_guard<std::mutex> olk(s->outMu);
+        curSeq = s->presentSeq;
+      }
+      if (curSeq == lastSeq) {
+        if (++stalledSlices >= 60u) {
+          if (!s->loggedWaitForPresentWatchdog.exchange(true, std::memory_order_relaxed)) {
+            LOGF("WaitForPresent%s watchdog: breaking 3s stall on pid=%llu (lastSub=%llu)",
+                 "", (unsigned long long)adj,
+                 (unsigned long long)s->lastSubmittedPid.load(std::memory_order_relaxed));
+          }
+          addFrameAppWait(s.get(), now_ms() - tWait0);
+          return VK_SUCCESS;
+        }
+      } else {
+        stalledSlices = 0;
+        lastSeq = curSeq;
+      }
     }
   }
 }
@@ -12778,6 +12948,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_WaitForPresent2KHR(VkDevice dev, VkSwap
   }
   uint64_t tStart = now_ns();
   uint64_t rem = timeout;
+  uint64_t lastSeq = 0;
+  uint32_t stalledSlices = 0;
+  if (timeout == UINT64_MAX) {
+    std::lock_guard<std::mutex> olk(s->outMu);
+    lastSeq = s->presentSeq;
+  }
   while (true) {
     if (s->swapchainInvalid.load(std::memory_order_acquire)) {
       int err = s->lastPresErr.load(std::memory_order_acquire);
@@ -12793,6 +12969,26 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_WaitForPresent2KHR(VkDevice dev, VkSwap
       uint64_t elapsed = now_ns() - tStart;
       if (elapsed >= timeout) { addFrameAppWait(s.get(), now_ms() - tWait0); return VK_TIMEOUT; }
       rem = timeout - elapsed;
+    } else {
+      uint64_t curSeq = 0;
+      {
+        std::lock_guard<std::mutex> olk(s->outMu);
+        curSeq = s->presentSeq;
+      }
+      if (curSeq == lastSeq) {
+        if (++stalledSlices >= 60u) {
+          if (!s->loggedWaitForPresent2Watchdog.exchange(true, std::memory_order_relaxed)) {
+            LOGF("WaitForPresent%s watchdog: breaking 3s stall on pid=%llu (lastSub=%llu)",
+                 "2", (unsigned long long)mappedPid2,
+                 (unsigned long long)s->lastSubmittedPid2.load(std::memory_order_relaxed));
+          }
+          addFrameAppWait(s.get(), now_ms() - tWait0);
+          return VK_SUCCESS;
+        }
+      } else {
+        stalledSlices = 0;
+        lastSeq = curSeq;
+      }
     }
   }
 }
@@ -13108,17 +13304,40 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
       bool allowZlFps288Live = !(s->baseFpsCap > 0 && s->baseFpsCap <= 45);
       if (!allowZlFps288Live) {
         s->zlHighFpsLatched = false;
-      } else if (s->realFrames >= 60 && s->emaFrameMs > 1.0 && (now_ms() - s->lastUltraSwapMs) > 30000.0) {
-        double estFpsLive = 1000.0 / s->emaFrameMs;
-        if (!s->zlHighFpsLatched && estFpsLive > 54.0) s->zlHighFpsLatched = true;
-        else if (s->zlHighFpsLatched && estFpsLive < 38.0) s->zlHighFpsLatched = false;
+      } else {
+        uint64_t liveGen = 0;
+        { std::lock_guard<std::mutex> olk(s->outMu); liveGen = s->genFrames; }
+        if (s->realFrames >= 90 && liveGen >= 45 &&
+            !s->nearTargetNative && !s->lowFpsBypass && s->staticStreak == 0 &&
+            s->emaFrameMs > 1.0 &&
+            (s->lastUltraSwapMs <= 0.0 || (now_ms() - s->lastUltraSwapMs) > 30000.0)) {
+          double estFpsLive = 1000.0 / s->emaFrameMs;
+          bool npuOverBudget = (s->fgLatencyMode == 1) ||
+                               (s->wLastUsedFused && s->wLastS3Ms > s->emaFrameMs * 0.85);
+          if (!s->zlHighFpsLatched && estFpsLive > 54.0 && npuOverBudget) s->zlHighFpsLatched = true;
+          else if (s->zlHighFpsLatched && estFpsLive < 38.0) s->zlHighFpsLatched = false;
+        }
       }
       bool wantUltraZL288Live = (s->liveFgQuality == 2) && (s->fgLatencyMode == 1) &&
                                 (srStackedLive || (allowZlFps288Live && s->zlHighFpsLatched));
       bool wantUltra448Live = (s->liveFgQuality == 2) &&
-                              (s->fgLatencyMode == 1 || srStackedLive || s->fgMult >= 3 || s->autoMult || s->targetFps >= 90);
+                              (s->fgLatencyMode == 1 || srStackedLive || s->fgMult >= 3 || s->autoMult || s->targetFps >= 90 ||
+                               (allowZlFps288Live && s->zlHighFpsLatched));
+      bool ultraFallbackActive = s->ultraFallbackLatched &&
+                                 (wantUltra448Live == s->ultraFallbackWant448) &&
+                                 (wantUltraZL288Live == s->ultraFallbackWantZL288);
+      bool ultraAlreadyOnTarget = false;
+      if (wantUltraZL288Live) {
+        ultraAlreadyOnTarget = (s->fusedSockName.find("320x192") != std::string::npos) ||
+                               (s->fusedSockName.find("288x160") != std::string::npos);
+      } else if (wantUltra448Live) {
+        ultraAlreadyOnTarget = (s->fusedSockName.find("448x256") != std::string::npos);
+      } else {
+        ultraAlreadyOnTarget = (s->fusedSockName.find("576x320") != std::string::npos);
+      }
+      bool ultraCooldownOk = (s->lastUltraSwapMs <= 0.0) || ((now_ms() - s->lastUltraSwapMs) >= 5000.0);
       bool needUltraSwap = s->hasFusedNpu && s->fusedIsRife && !(fusedEnvLive && fusedEnvLive[0]) &&
-                           (s->liveFgQuality == 2) &&
+                           (s->liveFgQuality == 2) && ultraCooldownOk && !ultraAlreadyOnTarget && !ultraFallbackActive &&
                            ((wantUltra448Live != s->activeUltra448) || (wantUltraZL288Live != s->activeUltraZL288));
       if (s->live1FrameOpt >= 0 && !need1FReconnect) s->appliedLive1FrameOpt = s->live1FrameOpt;
       bool needGm0RifeConn = s->gm0RifeDeferred && (!(s->gameMvEnabled && s->gameMvOverRife && s->gameMv0Ms) || s->gm0ForceConnectFused);
@@ -13385,13 +13604,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
       }
     }
     double fenceWaitMs = 0.0;
-    if (s->packInFlight[p]) {
+    if (s->packInFlight[p].load(std::memory_order_acquire)) {
       double tFw0 = now_ms();
       if (d->waitFences(d->dev, 1, &s->fencePack[p], VK_TRUE, 1000000000ULL) == VK_SUCCESS) {
         advanceAtomicMax(s->packFenceDoneGen[p], s->packSubmitGen[p].load(std::memory_order_acquire));
+        s->packInFlight[p].store(false, std::memory_order_release);
       }
       fenceWaitMs = std::max(0.0, now_ms() - tFw0);
-      s->packInFlight[p] = false;
     }
     double totalWaitMs = presWaitMs + semWaitMs + fenceWaitMs;
     s->sumPresWait += totalWaitMs;
@@ -14412,9 +14631,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
     bool wantSigReal = (!kickNext) || (s->fgLatencyMode == 1);
     VkSubmitInfo siA{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, pPI->waitSemaphoreCount, pPI->pWaitSemaphores,
                      wStgPtr, 1, &cbP, wantSigReal ? 1u : 0u, wantSigReal ? &sigA : nullptr};
+    VkResult packSubRc = VK_SUCCESS;
     {
       std::lock_guard<std::mutex> qlk(d->queueMutexFor(q));
-      d->queueSubmit(q, 1, &siA, s->fencePack[p]);
+      packSubRc = d->queueSubmit(q, 1, &siA, s->fencePack[p]);
+    }
+    if (packSubRc == VK_SUCCESS) {
+      s->packInFlight[p].store(true, std::memory_order_release);
     }
     uint64_t curPackGen = s->packSubmitGen[p].fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
     recordVirtReaderPack(p, curPackGen);
@@ -14439,7 +14662,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
       piR.waitSemaphoreCount = 1;
       piR.pWaitSemaphores = &s->semReal[p];
       VkResult pr = lockedDirectPresentMonotonic(d, s, q, &piR);
-      s->packInFlight[p] = true;
       s->realFrames++;
       s->curSlot = (cur + 1) % 4;
       s->parity = (p + 1) % s->packRingDepth;
@@ -14598,7 +14820,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
     } else {
       s->pllInit = false;
       static const bool kHighFpsBypass = !(getenv("VELA_NPUFG_HIGHFPS_BYPASS") && atoi(getenv("VELA_NPUFG_HIGHFPS_BYPASS")) == 0);
-      if (kHighFpsBypass && !nextForceCut && s->realFrames > 45 && !wasLoadingHitch) {
+      bool waitStartupPt = !s->presentTimingActive && d->hasPresentTiming && s->swapHasPresentTiming && s->realFrames < 180;
+      if (kHighFpsBypass && !waitStartupPt && !nextForceCut && s->realFrames > 45 && !wasLoadingHitch) {
         uint64_t effR = (s->refreshDurationNs >= 2000000ULL && s->refreshDurationNs <= 50000000ULL) ? s->refreshDurationNs : 8333333ULL;
         if (s->obsRefreshNs >= 5000000ULL && (double)s->obsRefreshNs < (double)effR * 0.80) effR = s->obsRefreshNs;
         double refreshHz = 1e9 / (double)effR;
@@ -14891,11 +15114,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
   }
 
   /* 4. Submit A (cbPack[inSlot]): copy realImg->hist[cur], [qRgb], decode prev s1/s3, splat GameMV + in-pack bridge_gamemv / pack next s1 */
-  if (s->packInFlight[inSlot]) {
+  if (s->packInFlight[inSlot].load(std::memory_order_acquire)) {
     if (d->waitFences(d->dev, 1, &s->fencePack[inSlot], VK_TRUE, 1000000000ULL) == VK_SUCCESS) {
       advanceAtomicMax(s->packFenceDoneGen[inSlot], s->packSubmitGen[inSlot].load(std::memory_order_acquire));
+      s->packInFlight[inSlot].store(false, std::memory_order_release);
     }
-    s->packInFlight[inSlot] = false;
   }
   VkCommandBuffer cbP2 = s->cbPack[inSlot];
   VkDeviceSize cutOff2 = (VkDeviceSize)inSlot * 256ULL;
@@ -15548,11 +15771,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
   VkSemaphore sigA = haveReadyFlow ? s->semPackDone[p] : s->semReal[p];
   VkSubmitInfo siA{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, pPI->waitSemaphoreCount, pPI->pWaitSemaphores,
                    wStgPtr, 1, &cbP2, 1, &sigA};
+  VkResult packSubRc2 = VK_SUCCESS;
   if (d->useQueueMu.load(std::memory_order_acquire)) {
     std::lock_guard<std::mutex> qlk(d->queueMutexFor(q));
-    d->queueSubmit(q, 1, &siA, s->fencePack[inSlot]);
+    packSubRc2 = d->queueSubmit(q, 1, &siA, s->fencePack[inSlot]);
   } else {
-    d->queueSubmit(q, 1, &siA, s->fencePack[inSlot]);
+    packSubRc2 = d->queueSubmit(q, 1, &siA, s->fencePack[inSlot]);
+  }
+  if (packSubRc2 == VK_SUCCESS) {
+    s->packInFlight[inSlot].store(true, std::memory_order_release);
   }
   uint64_t curPackGen2F = s->packSubmitGen[inSlot].fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
   recordVirtReaderPack(inSlot, curPackGen2F);
@@ -15758,8 +15985,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_QueuePresent(VkQueue q, const VkPresent
     s->pendingPair = nextPair;
     if (s->asyncMode) cwGuard.delegateNpuToWorker();
     kickNpuAsync(s, nextPair, inSlot, true, nextHasGameMv, nextSkipS1, doGpuBridgeGm, doFused, nextForceCut, cwGuard.seq, curPackGen2F);
-  } else {
-    s->packInFlight[inSlot] = true;
   }
 
   /* 7. Present generated mid-frame(s) then real T-1 frame (zero-copy heldRealIdx + T/2 or T/3+2T/3 pacer!) */
@@ -17529,9 +17754,19 @@ static void recordHudlessCaptureLocked(DevData* d, VkCommandBuffer cb, VkImage s
   if (!ensureHudlessRingLocked(d, w, h, fmt)) return;
   int slot = fm.hudlessWriteIdx;
   fm.hudlessWriteIdx = (slot + 1) & 7;
+  bool srcIsColorOrGen = (srcLay == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+                          srcLay == VK_IMAGE_LAYOUT_GENERAL);
+  VkAccessFlags preSrcAccess = srcIsColorOrGen
+      ? (VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
+      : (srcLay == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? VK_ACCESS_TRANSFER_WRITE_BIT : 0u);
+  VkAccessFlags postDstAccess = srcIsColorOrGen
+      ? (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
+      : (srcLay == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_ACCESS_SHADER_READ_BIT :
+         (srcLay == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ? VK_ACCESS_TRANSFER_READ_BIT :
+          (srcLay == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? VK_ACCESS_TRANSFER_WRITE_BIT : 0u)));
   VkImageMemoryBarrier pre[2] = {
     {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
-     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+     preSrcAccess,
      VK_ACCESS_TRANSFER_READ_BIT, srcLay, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcImg, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
     {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -17546,14 +17781,15 @@ static void recordHudlessCaptureLocked(DevData* d, VkCommandBuffer cb, VkImage s
   reg.extent = {w, h, 1};
   d->cmdCopyImage(cb, srcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, fm.hudlessRing[slot], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
   VkImageMemoryBarrier post[2] = {
-    {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+    {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_READ_BIT, postDstAccess,
      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcLay, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, srcImg, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
     {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
      VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, fm.hudlessRing[slot], {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
   };
   d->cmdBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 0, 0, nullptr, 0, nullptr, 2, post);
   if (fm.pendingHudlessByCb.size() > 256) {
     fm.pendingHudlessByCb.clear();
@@ -17864,12 +18100,14 @@ static void rgTrackPassBegin(DevData* d, VkCommandBuffer cb, const VkImageView* 
   uint32_t cw = 0, ch = 0;
   VkFormat cFmt = VK_FORMAT_UNDEFINED;
   VkImageUsageFlags cUsage = 0;
+  VkImageLayout colFinalLay = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
   bool cIsSwap = false;
   VkImage msaaColImg = VK_NULL_HANDLE;
   VkImage depImg = VK_NULL_HANDLE;
   uint32_t dw = 0, dh = 0;
   VkFormat dFmt = VK_FORMAT_UNDEFINED;
   VkImageUsageFlags dUsage = 0;
+  VkImageLayout depFinalLay = dynDepLayout;
   bool hasDep = false;
   bool clearKnown = false;
   bool clearRev = false;
@@ -17889,6 +18127,12 @@ static void rgTrackPassBegin(DevData* d, VkCommandBuffer cb, const VkImageView* 
           depImg = vit->second.img;
           dw = im.w; dh = im.h;
           dFmt = im.fmt; dUsage = im.usage;
+          if (rpm && i < rpm->attFinalLayouts.size()) {
+            VkImageLayout fl = rpm->attFinalLayouts[i];
+            if (fl != VK_IMAGE_LAYOUT_UNDEFINED && fl != VK_IMAGE_LAYOUT_PREINITIALIZED) {
+              depFinalLay = fl;
+            }
+          }
           if (dynHasClear) {
             if (dynClearDepth < 0.25f) { clearKnown = true; clearRev = true; }
             else if (dynClearDepth > 0.75f) { clearKnown = true; clearRev = false; }
@@ -17908,6 +18152,12 @@ static void rgTrackPassBegin(DevData* d, VkCommandBuffer cb, const VkImageView* 
             cw = im.w; ch = im.h;
             cFmt = im.fmt; cUsage = im.usage;
             cIsSwap = im.isSwapchain;
+            if (rpm && i < rpm->attFinalLayouts.size()) {
+              VkImageLayout fl = rpm->attFinalLayouts[i];
+              if (fl != VK_IMAGE_LAYOUT_UNDEFINED && fl != VK_IMAGE_LAYOUT_PREINITIALIZED) {
+                colFinalLay = fl;
+              }
+            }
           }
         } else if (msaaColImg == VK_NULL_HANDLE && !im.isSwapchain && im.w >= 640 && im.h >= 360) {
           msaaColImg = vit->second.img;
@@ -17938,17 +18188,20 @@ static void rgTrackPassBegin(DevData* d, VkCommandBuffer cb, const VkImageView* 
   cs.curDraws = 0;
   cs.curColorImg = colImg;
   cs.curW = cw; cs.curH = ch; cs.curFmt = cFmt; cs.curUsage = cUsage;
+  cs.curColorFinalLayout = colFinalLay;
   cs.curIsSwapchain = cIsSwap;
   cs.curMsaaCandidate = msaaColImg;
   cs.curDepthImg = depImg;
   cs.curDepthW = dw; cs.curDepthH = dh; cs.curDepthFmt = dFmt; cs.curDepthUsage = dUsage;
   cs.curDepthLayout = dynDepLayout;
+  cs.curDepthFinalLayout = depFinalLay;
   cs.curDepthClearKnown = clearKnown;
   cs.curDepthRev = clearRev;
   if (!isSubpassAdvance) {
     cs.curRenderPass = rp;
     cs.curSubpass = subpassIdx;
     cs.deferredCapValid = false;
+    cs.deferredCapLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     cs.deferredDepPending = false;
     if (views && viewCnt > 0) cs.curViews.assign(views, views + viewCnt);
     else cs.curViews.clear();
@@ -17963,6 +18216,7 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
   VkImage capImg = VK_NULL_HANDLE;
   uint32_t capW = 0, capH = 0;
   VkFormat capFmt = VK_FORMAT_UNDEFINED;
+  VkImageLayout capColorLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
   int32_t vpX = 0, vpY = 0; uint32_t vpW = 0, vpH = 0;
   uint32_t passSeq = 0;
   bool shouldCapDep = false;
@@ -18021,9 +18275,13 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
         int effOff = (off != 0) ? off : -probeBack;
         int tgtIdx = (effOff == 0) ? baseIdx : std::clamp(baseIdx + effOff, 0, std::max(0, d->rgPrevFullResPasses - 1));
         bool fmtCompat = (hudlessFormatTier(cs.curFmt, swHdr) > 0);
-        if (fmtCompat && (pIdx == tgtIdx || (d->rgFrameCapturedSlot < 0 && tgtIdx == 0))) {
+        bool colorLayOk = (cs.curColorFinalLayout != VK_IMAGE_LAYOUT_PRESENT_SRC_KHR &&
+                           cs.curColorFinalLayout != VK_IMAGE_LAYOUT_UNDEFINED &&
+                           cs.curColorFinalLayout != VK_IMAGE_LAYOUT_PREINITIALIZED);
+        if (fmtCompat && colorLayOk && (pIdx == tgtIdx || (d->rgFrameCapturedSlot < 0 && tgtIdx == 0))) {
           shouldCap = true;
           capImg = cs.curColorImg; capW = cs.curW; capH = cs.curH; capFmt = cs.curFmt;
+          capColorLayout = cs.curColorFinalLayout;
           vpX = cs.vpX; vpY = cs.vpY; vpW = cs.vpW; vpH = cs.vpH;
           passSeq = (uint32_t)pIdx;
           d->rgFrameCapturedSlot = pIdx;
@@ -18045,19 +18303,21 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
                           (depScore > cs.bestDepthScore &&
                            (cs.curDraws >= cs.bestDepthDraws * 2u ||
                             (uint64_t)cs.curDepthW * (uint64_t)cs.curDepthH > (uint64_t)cs.bestDepthW * (uint64_t)cs.bestDepthH));
-      if (depAspectOk && (cs.curDepthUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
+      bool depLayOk = (cs.curDepthFinalLayout != VK_IMAGE_LAYOUT_UNDEFINED &&
+                       cs.curDepthFinalLayout != VK_IMAGE_LAYOUT_PREINITIALIZED);
+      if (depAspectOk && depLayOk && (cs.curDepthUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
           cs.curDraws >= 4u && worthUpgrade) {
         cs.bestDepthDraws = cs.curDraws;
         cs.bestDepthScore = depScore;
         cs.bestDepthImg = cs.curDepthImg;
         cs.bestDepthW = cs.curDepthW; cs.bestDepthH = cs.curDepthH;
         cs.bestDepthFmt = cs.curDepthFmt;
-        cs.bestDepthLayout = cs.curDepthLayout;
+        cs.bestDepthLayout = cs.curDepthFinalLayout;
         cs.bestDepthClearKnown = cs.curDepthClearKnown;
         cs.bestDepthRev = cs.curDepthRev;
         shouldCapDep = true;
         capDepImg = cs.curDepthImg; capDepW = cs.curDepthW; capDepH = cs.curDepthH;
-        capDepFmt = cs.curDepthFmt; capDepLay = cs.curDepthLayout;
+        capDepFmt = cs.curDepthFmt; capDepLay = cs.curDepthFinalLayout;
         capDepClearKnown = cs.curDepthClearKnown; capDepRev = cs.curDepthRev;
         capDepScore = depScore;
       }
@@ -18066,6 +18326,7 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
       if (shouldCap) {
         cs.deferredCapValid = true;
         cs.deferredCapImg = capImg; cs.deferredCapW = capW; cs.deferredCapH = capH; cs.deferredCapFmt = capFmt;
+        cs.deferredCapLayout = capColorLayout;
         cs.deferredVpX = vpX; cs.deferredVpY = vpY; cs.deferredVpW = vpW; cs.deferredVpH = vpH;
         cs.deferredPassSeq = passSeq;
       }
@@ -18075,6 +18336,7 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
     if (!shouldCap && cs.deferredCapValid) {
       shouldCap = true;
       capImg = cs.deferredCapImg; capW = cs.deferredCapW; capH = cs.deferredCapH; capFmt = cs.deferredCapFmt;
+      capColorLayout = cs.deferredCapLayout;
       vpX = cs.deferredVpX; vpY = cs.deferredVpY; vpW = cs.deferredVpW; vpH = cs.deferredVpH;
       passSeq = cs.deferredPassSeq;
     }
@@ -18086,6 +18348,7 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
       capDepScore = cs.bestDepthScore;
     }
     cs.deferredCapValid = false;
+    cs.deferredCapLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     cs.deferredDepPending = false;
     cs.curRenderPass = VK_NULL_HANDLE;
     cs.curViews.clear();
@@ -18094,11 +18357,16 @@ static void rgTrackPassEnd(DevData* d, VkCommandBuffer cb, bool deferCapture = f
   }
   if ((shouldCap && capImg != VK_NULL_HANDLE) || (shouldCapDep && capDepImg != VK_NULL_HANDLE) || presSwapImg != VK_NULL_HANDLE) {
     std::lock_guard<std::mutex> mlk(d->fgMeta.mu);
-    if (shouldCap && capImg != VK_NULL_HANDLE) {
-      recordHudlessCaptureLocked(d, cb, capImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    if (shouldCap && capImg != VK_NULL_HANDLE &&
+        capColorLayout != VK_IMAGE_LAYOUT_PRESENT_SRC_KHR &&
+        capColorLayout != VK_IMAGE_LAYOUT_UNDEFINED &&
+        capColorLayout != VK_IMAGE_LAYOUT_PREINITIALIZED) {
+      recordHudlessCaptureLocked(d, cb, capImg, capColorLayout,
                                  capW, capH, capFmt, passSeq, vpX, vpY, vpW, vpH, false);
     }
-    if (shouldCapDep && capDepImg != VK_NULL_HANDLE) {
+    if (shouldCapDep && capDepImg != VK_NULL_HANDLE &&
+        capDepLay != VK_IMAGE_LAYOUT_UNDEFINED &&
+        capDepLay != VK_IMAGE_LAYOUT_PREINITIALIZED) {
       if (capDepClearKnown) d->fgMeta.stickyAutoDepthRev = capDepRev;
       recordAutoDepthCaptureLocked(d, cb, capDepImg, capDepLay, capDepW, capDepH, capDepFmt,
                                    capDepClearKnown ? capDepRev : d->fgMeta.stickyAutoDepthRev, capDepScore);
@@ -18158,7 +18426,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_CreateRenderPass(VkDevice dev, const Vk
     DevData::RgRenderPassMeta rpm{};
     if (pCI->pAttachments && pCI->attachmentCount > 0) {
       rpm.attDepthLoadOps.resize(pCI->attachmentCount);
-      for (uint32_t i = 0; i < pCI->attachmentCount; i++) rpm.attDepthLoadOps[i] = pCI->pAttachments[i].loadOp;
+      rpm.attFinalLayouts.resize(pCI->attachmentCount);
+      for (uint32_t i = 0; i < pCI->attachmentCount; i++) {
+        rpm.attDepthLoadOps[i] = pCI->pAttachments[i].loadOp;
+        rpm.attFinalLayouts[i] = pCI->pAttachments[i].finalLayout;
+      }
     }
     if (pCI->pSubpasses && pCI->subpassCount > 0) {
       rpm.subpasses.resize(pCI->subpassCount);
@@ -18185,7 +18457,11 @@ static VkResult vlCreateRenderPass2Common(FnT fn, VkDevice dev, const VkRenderPa
     DevData::RgRenderPassMeta rpm{};
     if (pCI->pAttachments && pCI->attachmentCount > 0) {
       rpm.attDepthLoadOps.resize(pCI->attachmentCount);
-      for (uint32_t i = 0; i < pCI->attachmentCount; i++) rpm.attDepthLoadOps[i] = pCI->pAttachments[i].loadOp;
+      rpm.attFinalLayouts.resize(pCI->attachmentCount);
+      for (uint32_t i = 0; i < pCI->attachmentCount; i++) {
+        rpm.attDepthLoadOps[i] = pCI->pAttachments[i].loadOp;
+        rpm.attFinalLayouts[i] = pCI->pAttachments[i].finalLayout;
+      }
     }
     if (pCI->pSubpasses && pCI->subpassCount > 0) {
       rpm.subpasses.resize(pCI->subpassCount);
@@ -18553,6 +18829,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_BeginCommandBuffer(VkCommandBuffer cb, 
       auto& cs = cit->second;
       cs.inPass = false;
       cs.curColorImg = VK_NULL_HANDLE;
+      cs.curColorFinalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      cs.curDepthFinalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
       cs.curIsSwapchain = false;
       cs.curMsaaCandidate = VK_NULL_HANDLE;
       cs.lastMsaaColorImg = VK_NULL_HANDLE;
@@ -18562,6 +18840,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vl_BeginCommandBuffer(VkCommandBuffer cb, 
       cs.curClears.clear();
       cs.curSubpass = 0;
       cs.deferredCapValid = false;
+      cs.deferredCapLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
       cs.deferredDepPending = false;
       cs.bestDepthDraws = 0;
       cs.bestDepthScore = 0;

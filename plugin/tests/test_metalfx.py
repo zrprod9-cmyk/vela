@@ -6,6 +6,7 @@ import os
 import sys
 import tarfile
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "py_modules"))
@@ -122,6 +123,62 @@ with tempfile.TemporaryDirectory() as t:
         check(False, "a pack member outside fsr411/ must be refused")
     except ValueError:
         pass
+
+    # VELA-PMX4NQ: stale metalfx.json on a Windows/Proton launch must be ignored so plan() runs normally
+    stale_dir = os.path.join(kits, "1627720")
+    os.makedirs(stale_dir, exist_ok=True)
+    stale_env = {"VELA_MTLFX": "1", "VELA_NPU": "1", "FSR4_VK_ASSET_ROOT": "/fake/mtlfx"}
+    json.dump({"on": True, "mode": "fsr4", "env": stale_env}, open(os.path.join(stale_dir, "metalfx.json"), "w"))
+    plan_calls = []
+    exec_vpe_calls = []
+    exec_vp_calls = []
+    logs = []
+    win_args = ["/path/armada-proton/proton", "waitforexitandrun", "/games/Lies of P/LOP.exe"]
+
+    def fake_plan(args, env):
+        plan_calls.append((args, dict(env)))
+        return (["/usr/bin/bwrap", *args], {**env, "VELA_WIN_PLANNED": "1"})
+
+    with mock.patch.object(vela_launch, "KITS", kits), \
+         mock.patch.object(vela_launch, "plan", side_effect=fake_plan), \
+         mock.patch.object(vela_launch, "keep_stderr"), \
+         mock.patch.object(vela_launch, "inject_npufg_standby", side_effect=lambda env, **_: env), \
+         mock.patch.object(vela_launch, "apply_anti_lag_env", side_effect=lambda env, **_: env), \
+         mock.patch.object(vela_launch, "inject_no_descriptor_heap", side_effect=lambda env, **_: env), \
+         mock.patch.object(vela_launch, "log", side_effect=lambda msg, aid=None: logs.append((msg, aid))), \
+         mock.patch.dict(os.environ, {"STEAM_COMPAT_APP_ID": "1627720"}, clear=True), \
+         mock.patch.object(os, "execvpe", side_effect=lambda f, a, e: exec_vpe_calls.append((f, a, dict(e)))), \
+         mock.patch.object(os, "execvp", side_effect=lambda f, a: exec_vp_calls.append((f, a))):
+        vela_launch.main(win_args)
+    check(len(plan_calls) == 1, f"Windows Proton launch must call plan(), got {plan_calls}")
+    check(len(exec_vpe_calls) == 1, "Windows Proton launch must exec planned command")
+    check("VELA_MTLFX" not in exec_vpe_calls[0][2], "stale VELA_MTLFX must not leak into Windows Proton launch")
+    check(any("ignored for Windows/Proton launch" in msg for msg, _ in logs), f"expected ignore log, got {logs}")
+
+    # Machlator and plain non-Windows launches still apply metalfx.json and skip plan()
+    for mfx_args in (
+        ["/home/u/.local/share/Steam/compatibilitytools.d/machlator/machlator", "run", "/games/Lies of P/LOP.exe"],
+        ["/games/Control/Control.bin"],
+    ):
+        plan_calls.clear()
+        exec_vpe_calls.clear()
+        exec_vp_calls.clear()
+        logs.clear()
+        with mock.patch.object(vela_launch, "KITS", kits), \
+             mock.patch.object(vela_launch, "plan", side_effect=fake_plan), \
+             mock.patch.object(vela_launch, "keep_stderr"), \
+             mock.patch.object(vela_launch, "inject_npufg_standby", side_effect=lambda env, **_: env), \
+             mock.patch.object(vela_launch, "apply_anti_lag_env", side_effect=lambda env, **_: env), \
+             mock.patch.object(vela_launch, "inject_no_descriptor_heap", side_effect=lambda env, **_: env), \
+             mock.patch.object(vela_launch, "log", side_effect=lambda msg, aid=None: logs.append((msg, aid))), \
+             mock.patch.dict(os.environ, {"STEAM_COMPAT_APP_ID": "1627720"}, clear=True), \
+             mock.patch.object(os, "execvpe", side_effect=lambda f, a, e: exec_vpe_calls.append((f, a, dict(e)))), \
+             mock.patch.object(os, "execvp", side_effect=lambda f, a: exec_vp_calls.append((f, a))):
+            vela_launch.main(mfx_args)
+            check(os.environ.get("VELA_MTLFX") == "1", f"MetalFX env must apply for {mfx_args}")
+        check(not plan_calls, f"plan() must be skipped for MetalFX launch {mfx_args}")
+        check(not exec_vpe_calls and len(exec_vp_calls) == 1, f"expected direct execvp for {mfx_args}")
+        check(any("MetalFX kit on:" in msg for msg, _ in logs), f"expected MetalFX on log for {mfx_args}, got {logs}")
 
 print("OK" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

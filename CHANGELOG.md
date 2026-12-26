@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.34.1 (2026-12-26)
+
+- **Smoother, more reliable Frame Generation:**
+  - Fixed a reconnect loop and mid-game freeze in **Frame Generation Ultra** at high frame rates, including smooth live quality switching in **DREDGE**.
+  - Improved stability in **Resident Evil 2** and fast high-FPS games such as **Onimusha** and **Monster Hunter Stories 3**, with cleaner automatic HUD fallback when needed.
+  - Made the **Instant** and **Max Smooth** latency descriptions clearer across all 11 languages.
+- **Launch, updater, and handheld compatibility fixes:**
+  - Fixed a Windows launch issue in **Lies of P** after switching a game away from macOS mode.
+  - Fixed a problem where the 1-click NPU updater could fail to stop the background NPU service cleanly before updating.
+  - Fixed NPU compatibility on **Retroid Pocket Duo** in NPU Package 47.
+- *Includes NPU Package 47 (needed for Retroid Pocket Duo compatibility; Package 46 continues to work otherwise). Available via the in-panel NPU updater or `install-vela-npu.sh`.*
+
 ## 0.34.0 (2026-12-25)
 
 - **Smoother, sharper, and faster Frame Generation:**

@@ -133,7 +133,8 @@ class TestV034Fixes(unittest.TestCase):
         inst_src = inst_bytes.decode("utf-8")
         self.assertNotIn("/usr/lib/firmware/qcom/sm8550/ayn/cdsp.mbn", inst_src)
         self.assertIn("systemctl --user stop vela-npu.service", inst_src)
-        self.assertIn("pkill -KILL -x fsr4npud", inst_src)
+        self.assertIn("_live_npud_pids", inst_src)
+        self.assertIn("kill -KILL $pids", inst_src)
 
     def test_npu_reliability_and_anti_thrash_guards(self):
         with open(os.path.join(HERE, "..", "..", "npu-layer", "npufg", "vela_mlfifg_layer.cpp"), encoding="utf-8") as f:

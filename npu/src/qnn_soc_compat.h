@@ -76,7 +76,9 @@ inline const char* compatCanonicalFromCompatible() {
       return "519";
     }
     if (!strcmp(s, "qcom,eliza") || !strcmp(s, "retroidpocket,duo")) {
-      return "733";
+      // QAIRT 2.47 libQnnHtp.so rejects SM7750/CQ7790S (733) in HTP platform-info init
+      // (0xfa0 Unsupported SnapdragonModel); spoof SM8550 (519), same HTP v73 architecture.
+      return "519";
     }
     if (!strcmp(s, "qcom,sm8750") || !strcmp(s, "qcom,sun") || !strcmp(s, "qcom,sunp")) return "618";
     if (!strcmp(s, "qcom,sm8850") || !strcmp(s, "qcom,kaanapali") ||
@@ -101,9 +103,9 @@ inline bool isNativeQnnSocId(int sid) {
     case 661:  // SM8850 / SM8850P
     case 655:
     case 694:
-    case 733:
-    case 757:  // SM7750 / SM7750P / CQ7790S (QNN_SOC_MODEL_SM7750 = 86, HTP v73)
       return true;
+    // Intentionally exclude 733/757 (SM7750 / SM7750P / CQ7790S): QAIRT 2.47 HTP backend
+    // rejects 733 with 0xfa0 during platform-info init, so they spoof SM8550 (519, HTP v73).
     default:
       return false;
   }
@@ -174,9 +176,10 @@ inline const char* velaSocCompatInit(int* outRealSid = nullptr, const char** out
   if (realSid == 682 || realSid == 657 || realSid == 658) {
     mapped = "557";
     reason = (realSid == 682) ? "Snapdragon G3 Gen 3 (682 -> SM8650)" : "SM8650 derivative";
-  } else if (realSid == 732) {
-    mapped = "733";
-    reason = "Retroid Pocket Duo / Dragonwing Q-7790 (732 -> CQ7790S/SM7750 v73)";
+  } else if (realSid == 732 || realSid == 733 || realSid == 757) {
+    // QAIRT 2.47 libQnnHtp.so rejects SM7750 (733) with 0xfa0; spoof SM8550 (519, same HTP v73).
+    mapped = "519";
+    reason = "Q-7790 / Eliza / SM7750 (HTP v73 -> SM8550)";
   } else if (realSid == 706) {
     mapped = "618";
     reason = "SM8750 derivative (706 -> 618)";

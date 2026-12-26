@@ -1,5 +1,5 @@
 #!/bin/sh
-# Vela NPU system part, package 46: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
+# Vela NPU system part, package 47: lets Vela run FSR 4 / FSR 4 Fast / Universal NPU SR (CuNNy-4x24/4x32/8x32 2x & 1.5x SSAA incl. 1080p/1200p/1440p/1600p, QuickSRNet) & ML FrameGen 2.4 on the Hexagon NPU (Snapdragon 8 Gen 2, SM8550;
 # Snapdragon 8 Gen 3, SM8650; Snapdragon 8 Elite, SM8750, experimental; Snapdragon 8 Elite Gen 5, SM8850, experimental; Dragonwing Q-7790 / Retroid Pocket Duo, Q7790, experimental).
 # Needs sudo ONCE (it adds a system extension, a udev rule and system services). Run in Desktop mode -> Konsole, game closed:
 #   curl -fsSL https://github.com/zrprod9-cmyk/vela/releases/latest/download/install-vela-npu.sh | sudo sh
@@ -14,12 +14,12 @@
 set -u
 umask 022
 export LC_ALL=C
-VER=46
-# TAG: the release that carries vela-npu-sysext-46.raw (the image is attached to that release as an asset)
-TAG=v0.34.0
+VER=47
+# TAG: the release that carries vela-npu-sysext-47.raw (the image is attached to that release as an asset)
+TAG=v0.34.1
 BASE_URL="https://github.com/zrprod9-cmyk/vela/releases/download/$TAG"
 IMAGE=vela-npu-sysext-$VER.raw
-IMAGE_SHA256=0891175df6a0ff4c1ee582f23df83eb0ca7322e2d44c69e6cf413b1515010f1b
+IMAGE_SHA256=f8a252423b96b3f4585f049d1fa4ca00a139f0b897515701156dc865ec8a4539
 EXT=/var/lib/extensions
 QDIR=/var/lib/extensions/armada-vela-npu-qnn
 # One daemon serves all graphs (one cDSP session). The graphs are loaded on first use, so the check below loads each one in turn.
@@ -108,7 +108,8 @@ find_cdsp_fw() {
 rollback_sysext() {
   [ "$HAVE_BACKUP" = 1 ] || return 0
   say "== rolling back to previous Vela NPU package"
-  systemctl stop "$UNIT" vela-npu-listener.service 2>/dev/null || true
+  systemctl stop "$UNIT" 2>/dev/null || true
+  systemctl stop vela-npu-listener.service 2>/dev/null || true
   systemd-sysext unmerge >/dev/null 2>&1 || true
   if [ -f "$BACKUP_DIR/armada-vela-npu.raw" ]; then
     cp -a --reflink=auto "$BACKUP_DIR/armada-vela-npu.raw" "$EXT/armada-vela-npu.raw.rb" && mv -f "$EXT/armada-vela-npu.raw.rb" "$EXT/armada-vela-npu.raw" || true
@@ -216,18 +217,56 @@ R
 [ $DRY = 1 ] && { trap - EXIT; say "DRY RUN: staged in $W/stage, nothing installed"; exit 0; }
 
 say "== 3. stop the Vela NPU daemons, install the two extensions"
-# While the old unit files still exist: stop every old daemon by name and by pattern, then remove their enable links.
-systemctl stop $OLD_UNITS "vela-npu@*.service" "vela-npu-slot@*.service" "vela-npu-slot@*.socket" vela-npu-boot.service $UNIT vela-npu-listener.service 2>/dev/null || true
+_live_npud_pids() {
+  ps -eo pid=,stat=,comm= 2>/dev/null | awk '$3=="fsr4npud" && $2 !~ /^Z/ {print $1}'
+}
+_user_npu_ctl() {
+  _npu_mode=$1
+  _npu_seen=""
+  for _npu_bus in /run/user/*/bus; do
+    [ -S "$_npu_bus" ] || continue
+    _npu_uid=$(stat -c %u "$_npu_bus" 2>/dev/null || true)
+    case "$_npu_uid" in ""|*[!0-9]*) continue ;; esac
+    case " $_npu_seen " in *" $_npu_uid "*) continue ;; esac
+    _npu_seen="$_npu_seen $_npu_uid"
+    _npu_u=$(id -nu "$_npu_uid" 2>/dev/null || getent passwd "$_npu_uid" | cut -d: -f1 || true)
+    [ -n "$_npu_u" ] || continue
+    if [ "$_npu_mode" = kill ]; then
+      runuser -u "$_npu_u" -- env XDG_RUNTIME_DIR="/run/user/$_npu_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=$_npu_bus" systemctl --user kill -s SIGKILL vela-npu.service 2>/dev/null || true
+    else
+      runuser -u "$_npu_u" -- env XDG_RUNTIME_DIR="/run/user/$_npu_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=$_npu_bus" systemctl --user stop vela-npu.service 2>/dev/null || true
+    fi
+  done
+  case " $_npu_seen " in
+    *" $USER_UID "*) ;;
+    *)
+      if [ "$_npu_mode" = kill ]; then
+        runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user kill -s SIGKILL vela-npu.service 2>/dev/null || true
+      else
+        runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user stop vela-npu.service 2>/dev/null || true
+      fi
+      ;;
+  esac
+}
+# Stop fsr4npud units FIRST while keeping vela-npu-listener.service (cdsprpcd) alive for clean FastRPC QnnContext_free teardown.
+systemctl stop $OLD_UNITS "vela-npu@*.service" "vela-npu-slot@*.service" "vela-npu-slot@*.socket" vela-npu-boot.service $UNIT 2>/dev/null || true
 systemctl disable $OLD_UNITS "vela-npu-slot@*.socket" $UNIT 2>/dev/null || true
-runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user stop vela-npu.service 2>/dev/null || true
-n=0; while pgrep -x fsr4npud >/dev/null 2>&1 && [ $n -lt 8 ]; do sleep 1; n=$((n + 1)); done
-if pgrep -x fsr4npud >/dev/null 2>&1; then
-  systemctl kill -s SIGKILL "$UNIT" 2>/dev/null || true
-  runuser -u "$USER_NAME" -- env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus" systemctl --user kill -s SIGKILL vela-npu.service 2>/dev/null || true
-  pkill -KILL -x fsr4npud 2>/dev/null || true
-  n=0; while pgrep -x fsr4npud >/dev/null 2>&1 && [ $n -lt 4 ]; do sleep 1; n=$((n + 1)); done
+_user_npu_ctl stop
+for _ in $(seq 1 16); do [ -z "$(_live_npud_pids)" ] && break; sleep 0.5; done
+pids="$(_live_npud_pids)"
+if [ -n "$pids" ]; then
+  systemctl kill -s SIGKILL $OLD_UNITS $UNIT 2>/dev/null || true
+  _user_npu_ctl kill
+  kill -KILL $pids 2>/dev/null || true
+  for _ in $(seq 1 16); do [ -z "$(_live_npud_pids)" ] && break; sleep 0.5; done
 fi
-pgrep -x fsr4npud >/dev/null 2>&1 && fail "an NPU daemon is still running (pgrep fsr4npud): close the game and run this again"
+pids="$(_live_npud_pids)"
+if [ -n "$pids" ]; then
+  ps -o pid,stat,wchan:24,comm -p "$(echo "$pids" | tr '\n' ',' | sed 's/,$//')" 2>/dev/null || true
+  fail "an NPU daemon is still running (pgrep fsr4npud): close the game and run this again"
+fi
+# Only after all live fsr4npud processes have exited, stop vela-npu-listener.service.
+systemctl stop vela-npu-listener.service 2>/dev/null || true
 mkdir -p "$EXT" "$QDIR/usr/lib/rfsa/adsp" "$QDIR/usr/lib/extension-release.d"
 # Snapshot existing extension outside /var/lib/extensions for atomic rollback if refresh/start/check fails
 if [ -f "$EXT/armada-vela-npu.raw" ]; then

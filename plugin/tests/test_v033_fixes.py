@@ -167,11 +167,12 @@ with tempfile.TemporaryDirectory() as tmp:
         ok_auto = ns_fail.set_selfcheck_mode("auto", password="pw")
         assert ok_auto["selfcheck_mode"] == "auto"
 
-# 4. Q-7790 SoC compat and Package 45 metadata checks
+# 4. Q-7790 SoC compat (Issue #27: spoof SM8550/519) and Package 45+ metadata checks
 soc_h = open(os.path.join(REPO, "npu", "src", "qnn_soc_compat.h"), encoding="utf-8").read()
-assert 'realSid == 732' in soc_h and 'mapped = "733";' in soc_h
-assert '"qcom,eliza"' in soc_h and 'return "733";' in soc_h
-assert 'case 733:' in soc_h
+assert 'realSid == 732 || realSid == 733 || realSid == 757' in soc_h and 'mapped = "519";' in soc_h
+assert '"qcom,eliza"' in soc_h and '"retroidpocket,duo"' in soc_h and 'return "519";' in soc_h
+m_native = re.search(r'isNativeQnnSocId\([^)]*\)\s*\{(.*?)\n\}', soc_h, re.S)
+assert m_native and 'case 733:' not in m_native.group(1) and 'case 757:' not in m_native.group(1)
 
 inst = open(os.path.join(REPO, "npu", "install-vela-npu.sh"), encoding="utf-8").read()
 m_ver = re.search(r'^VER=(\d+)$', inst, re.M)

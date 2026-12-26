@@ -1348,6 +1348,12 @@ class Plugin:
                 steam_out = nx_cleaned
             else:
                 launch_options = nx_cleaned
+        mfx = getattr(self, "mfx", None)
+        if mfx is not None and not mfx.is_mac(appid) and (mfx.read(appid) or {}).get("on"):
+            try:
+                mfx.set_mode(appid, "off", running=False)
+            except Exception as e:
+                decky.logger.warning(f"metalfx: clear stale kit for {appid}: {e}")
         if not s3["installed"]:
             # 0.8.15: no ratio override: the game's own DLSS / FSR preset sets the render
             opts = {**s3["opts"], "mode": "custom", "model": "auto", "res": "auto", "algo": "student", "ratio": "game"}

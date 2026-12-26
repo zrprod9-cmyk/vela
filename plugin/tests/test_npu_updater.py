@@ -219,6 +219,71 @@ class TestNpuUpdater(unittest.TestCase):
             self.assertFalse(os.path.exists(user_dir))
             self.assertIsNone(u.status()["install_mode"])
 
+    def test_installer_stops_npud_before_listener_and_ignores_zombies(self):
+        inst_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "npu", "install-vela-npu.sh")
+        with open(inst_path, "rb") as f:
+            raw = f.read()
+        self.assertNotIn(b"\r", raw, "install-vela-npu.sh must keep LF line endings")
+        src = raw.decode("utf-8")
+
+        self.assertIn("_live_npud_pids()", src)
+        self.assertIn("$3==\"fsr4npud\" && $2 !~ /^Z/", src)
+        self.assertIn("for _npu_bus in /run/user/*/bus; do", src)
+        self.assertIn('stat -c %u "$_npu_bus"', src)
+        self.assertIn("systemctl --user stop vela-npu.service", src)
+        self.assertIn("systemctl --user kill -s SIGKILL vela-npu.service", src)
+
+        step3 = src.split("== 3. stop the Vela NPU daemons", 1)[1].split("mkdir -p \"$EXT\"", 1)[0]
+        idx_sys_stop = step3.index("systemctl stop $OLD_UNITS")
+        idx_user_stop = step3.index("_user_npu_ctl stop")
+        idx_wait1 = step3.index("for _ in $(seq 1 16); do [ -z \"$(_live_npud_pids)\" ] && break; sleep 0.5; done")
+        idx_kill = step3.index("systemctl kill -s SIGKILL $OLD_UNITS $UNIT")
+        idx_user_kill = step3.index("_user_npu_ctl kill")
+        idx_pid_kill = step3.index("kill -KILL $pids")
+        idx_wait2 = step3.index("for _ in $(seq 1 16); do [ -z \"$(_live_npud_pids)\" ] && break; sleep 0.5; done", idx_pid_kill)
+        idx_diag = step3.index("ps -o pid,stat,wchan:24,comm -p")
+        idx_fail = step3.index('fail "an NPU daemon is still running (pgrep fsr4npud): close the game and run this again"')
+        idx_listener_stop = step3.index("systemctl stop vela-npu-listener.service")
+
+        self.assertLess(idx_sys_stop, idx_wait1)
+        self.assertLess(idx_user_stop, idx_wait1)
+        self.assertLess(idx_wait1, idx_kill)
+        self.assertLess(idx_kill, idx_user_kill)
+        self.assertLess(idx_user_kill, idx_pid_kill)
+        self.assertLess(idx_pid_kill, idx_wait2)
+        self.assertLess(idx_wait2, idx_diag)
+        self.assertLess(idx_diag, idx_fail)
+        self.assertLess(idx_fail, idx_listener_stop)
+        self.assertNotIn("vela-npu-listener.service", step3.splitlines()[step3.splitlines().index(next(ln for ln in step3.splitlines() if ln.startswith("systemctl stop $OLD_UNITS")))])
+
+        # rollback_sysext also stops $UNIT strictly before vela-npu-listener.service
+        rb = src.split("rollback_sysext()", 1)[1].split("fail()", 1)[0]
+        self.assertLess(rb.index('systemctl stop "$UNIT"'), rb.index("systemctl stop vela-npu-listener.service"))
+
+    def test_qnn_soc_compat_maps_eliza_sm7750_to_sm8550(self):
+        hdr_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "npu", "src", "qnn_soc_compat.h")
+        with open(hdr_path, "r", encoding="utf-8") as f:
+            src = f.read()
+
+        # Device-tree compatible entries map to 519 (SM8550), not 733
+        compat_fn = src.split("compatCanonicalFromCompatible()", 1)[1].split("isNativeQnnSocId(", 1)[0]
+        eliza_block = compat_fn.split('"qcom,eliza"', 1)[1].split("}", 1)[0]
+        self.assertIn('"retroidpocket,duo"', compat_fn.split('"qcom,eliza"', 1)[1].split("return", 1)[0])
+        self.assertIn('return "519";', eliza_block)
+        self.assertNotIn('return "733";', compat_fn)
+
+        # isNativeQnnSocId must NOT whitelist 733 or 757
+        native_fn = src.split("isNativeQnnSocId(", 1)[1].split("isSocIdPath(", 1)[0]
+        self.assertNotIn("case 733:", native_fn)
+        self.assertNotIn("case 757:", native_fn)
+
+        # Runtime SoC mapping maps 732, 733, and 757 to 519
+        init_fn = src.split("velaSocCompatInit(", 1)[1].split('extern "C"', 1)[0]
+        self.assertIn("realSid == 732 || realSid == 733 || realSid == 757", init_fn)
+        eliza_init = init_fn.split("realSid == 732", 1)[1].split("} else if", 1)[0]
+        self.assertIn('mapped = "519";', eliza_init)
+        self.assertNotIn('mapped = "733";', init_fn)
+
 
 if __name__ == "__main__":
     unittest.main()

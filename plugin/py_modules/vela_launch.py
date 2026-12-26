@@ -398,6 +398,29 @@ def plan(args, env, kits=None, run=subprocess.run):
 
 # ---- MetalFX: macOS games through Machlator (metalfx.py) -------------------------------------------------------------
 
+def _is_windows_launch(args):
+    """True when args launch a Windows game via Proton/Wine (never Machlator)."""
+    if not args:
+        return False
+    norm = [str(a).lower().replace("\\", "/") for a in args]
+    for s in norm:
+        if any("machlator" in seg for seg in s.split("/")):
+            return False
+    for s in norm:
+        base = s.rsplit("/", 1)[-1]
+        if (
+            base in ("proton", "wine", "wine64", "wine-preloader", "wine64-preloader")
+            or "/proton" in s
+            or "steamapps/common/proton" in s
+            or "armada-proton" in s
+            or "proton-" in s
+            or s == "waitforexitandrun"
+            or s.endswith(".exe")
+        ):
+            return True
+    return False
+
+
 def metalfx_env(appid, kits=None):
     """The environment of the game's MetalFX kit (<kits>/<appid>/metalfx.json, written by the panel: VK_LAYER_VELA_mtlfx and
     its FSR 4), or {}: no kit, or the kit is off. Only VELA_* and FSR4_VK_* names are taken."""
@@ -760,11 +783,15 @@ def main(argv=None):
     # may still have from a Windows install (OptiScaler, launch.json) is left out: nothing of it applies to a macOS build.
     mfx = {}
     try:
-        mfx = metalfx_env(app_id(os.environ, KITS))
-        if mfx:
+        aid_mfx = app_id(os.environ, KITS)
+        mfx = metalfx_env(aid_mfx)
+        if mfx and _is_windows_launch(args):
+            log(f"MetalFX kit ignored for Windows/Proton launch ({aid_mfx}); running Windows plan", aid_mfx)
+            mfx = {}
+        elif mfx:
             for k, v in mfx.items():
                 os.environ.setdefault(k, v)
-            log(f"MetalFX kit on: {sorted(mfx)}", app_id(os.environ, KITS))
+            log(f"MetalFX kit on: {sorted(mfx)}", aid_mfx)
     except Exception as e:  # never in the way of the game
         log(f"MetalFX kit left out: {e}", app_id(os.environ))
     if not os.environ.get(DONE) and not mfx:

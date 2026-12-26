@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds the Vela NPU system part, package 46: the systemd system extension vela-npu-sysext-46.raw.
+# Builds the Vela NPU system part, package 47: the systemd system extension vela-npu-sysext-47.raw.
+# Changes vs package 46:
+#   - Retroid Pocket Duo / Dragonwing Q-7790 (soc_id=732/733/757, qcom,eliza, retroidpocket,duo): spoof SM8550 (soc_id=519, HTP v73) because QAIRT 2.47 libQnnHtp.so rejects 733 with 0xfa0.
 # Changes vs package 45:
 #   - Added rife415_lite_320x192_pyr_gs16_b23 (c1d_b0123_wide_u8) as default Quality ML FrameGen model (288x160 fallback).
 #   - Compile-fork resets CPU affinity to all online cores (0-7) with nice 10 so games stay responsive during first-time setup.
@@ -14,7 +16,7 @@
 # Reproducible: fixed SOURCE_DATE_EPOCH, all-root, no xattrs, 1 thread (two builds give the same sha256).
 set -e
 umask 022
-VER=46
+VER=47
 EPOCH=1761955200   # 2025-11-01 00:00 UTC
 SYSLIB=/usr/lib64/vela-npu
 dnf -y -q install squashfs-tools patchelf binutils >/dev/null 2>&1 || true
