@@ -98,7 +98,10 @@ static void msg_init(struct fsr4npu_msg* m, uint32_t type) { memset(m, 0, sizeof
 static int do_connect(fsr4npu* h, int timeout_ms, fsr4npu_info* info) {
   const char* sock_dir = getenv("VELA_NPU_SOCK_DIR");
 #ifdef __ANDROID__
-  if (!sock_dir || !sock_dir[0]) sock_dir = "/data/waydroid_tmp/vela-npu";
+  /* Waydroid shares this directory with the daemon. DroidDeck has no such
+     directory: the daemon listens on abstract sockets, same as the Linux client. */
+  if ((!sock_dir || !sock_dir[0]) && access("/data/waydroid_tmp/vela-npu", F_OK) == 0)
+    sock_dir = "/data/waydroid_tmp/vela-npu";
 #endif
   uint64_t t0 = now_ns();
   for (;;) {

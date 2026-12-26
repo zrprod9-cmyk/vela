@@ -208,8 +208,9 @@ type NpuUpdateJob = {
 };
 type NpuUpdateStatus = {
   installed_pkg: number | null;
-  install_mode?: "user" | "sysext" | null;
+  install_mode?: "user" | "sysext" | "android" | null;
   rootless_ready?: boolean;
+  android_host?: boolean;
   can_migrate?: boolean;
   latest_pkg: number | null;
   latest_tag: string | null;
@@ -218,7 +219,7 @@ type NpuUpdateStatus = {
   passwordless: boolean;
   job: NpuUpdateJob;
 };
-type NpuUpdateStartRes = { ok: boolean; need_password?: boolean; error?: string; passwordless?: boolean; already_running?: boolean; mode?: "user" | "sysext" };
+type NpuUpdateStartRes = { ok: boolean; need_password?: boolean; error?: string; passwordless?: boolean; already_running?: boolean; mode?: "user" | "sysext" | "android" };
 type NpuUninstallRes = { ok: boolean; uninstalled?: boolean; error?: string };
 
 function wrap<A extends any[], T>(name: string) {
@@ -852,6 +853,7 @@ function npuJobError(job: NpuUpdateJob | undefined): string | null {
   if (code === "daemon_busy" || code === "cdsp_busy") return t("npu_upd.errBusy");
   if (code === "service_failed" || code === "service_start_failed") return t("npu_upd.errService");
   if (code === "graph_check_failed" || code === "selfcheck_failed") return t("npu_upd.errCheck");
+  if (code === "no_android_package") return t("npu_upd.errNoAndroid");
   return t("npu_upd.errFail", { e: job.error ?? "?" });
 }
 
@@ -991,7 +993,7 @@ function NpuUpdateCard({ visible, onDone }: { visible: boolean; onDone: () => vo
           </Focusable>
         </Focusable>
       )}
-      {st?.install_mode === "user" && !running && !askPw && (
+      {(st?.install_mode === "user" || st?.install_mode === "android") && !running && !askPw && (
         !confirmUninstall ? (
           <VelaBtn busy={uninstalling} onClick={() => setConfirmUninstall(true)} style={{ fontSize: 11.5, padding: "6px 10px" }}>
             {t("npu_upd.uninstallUser")}

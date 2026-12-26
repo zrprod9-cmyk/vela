@@ -34,6 +34,7 @@ import live  # noqa: E402
 import metalfx  # noqa: E402
 import nofg  # noqa: E402
 import npu  # noqa: E402
+import npu_android  # noqa: E402
 import npu_extra  # noqa: E402
 import npu_updater  # noqa: E402
 import presets  # noqa: E402
@@ -121,7 +122,17 @@ class Plugin:
         self.v81_dirs = device.user_v81_dirs(home) + device.V81_DIRS + (os.path.join(ASSETS, "npu", "v81"),)
         self.chip = device.policy(self.dev, self.v79_dirs, self.v81_dirs, v75_dirs=self.v75_dirs)
         decky.logger.info(f"Vela device: {device.state(self.dev, self.chip)}")
-        self.npu = npu.Npu(os.path.join(ASSETS, "npu"), home, settings, log=decky.logger.info, chip=self.chip)
+        # DroidDeck: no systemd, the plugin supervises the Bionic NPU daemon itself (py_modules/npu_android.py)
+        self.android_npu = None
+        if self.os_info.get("is_android"):
+            self.android_npu = npu_android.AndroidNpuDaemon(
+                npu_updater.user_npu_dir(home), log=decky.logger.info,
+                power_mode=lambda: self.user_settings.effective_npu_power_mode(),
+            )
+            self.user_settings.add_power_mode_path(os.path.join(self.android_npu.diag_dir(), "power_mode"))
+            decky.logger.info("Vela: Android host, the NPU daemon runs under the plugin's supervisor")
+        self.npu = npu.Npu(os.path.join(ASSETS, "npu"), home, settings, log=decky.logger.info, chip=self.chip,
+                           android=self.android_npu)
         try:
             self.npu.sync_manifest()
         except (OSError, ValueError) as e:
@@ -171,12 +182,17 @@ class Plugin:
                                    ssl_context=report.ssl_context)
         self.npu_upd = npu_updater.NpuUpdater(
             settings, log=decky.logger.info, ssl_context=report.ssl_context, home=home,
-            on_complete=self._on_npu_update_done,
+            on_complete=self._on_npu_update_done, android_daemon=self.android_npu,
         )
         try:
             self.user_settings.apply_npu_power_mode()
         except Exception:
             decky.logger.exception("npu power mode init")
+        if self.android_npu is not None:
+            try:
+                self.android_npu.ensure_running()
+            except Exception:
+                decky.logger.exception("android npu start")
         # Immediate startup reconcile so Decky reloads mid-game keep GPU floor & run duration
         try:
             init_running = gameutil.running_appids()
@@ -228,6 +244,8 @@ class Plugin:
                 await self._step(self.live.ensure)
                 if getattr(self, "npu_extra", None) is not None:
                     await self._step(self.npu_extra.ensure_live)
+                if getattr(self, "android_npu", None) is not None and not self.npu_upd.job_running():
+                    await self._step(self.android_npu.ensure_running)
                 us = getattr(self, "user_settings", None)
                 if us is not None and us.get_npu_power_mode() == "auto" and us.get_auto_eco_battery():
                     await asyncio.to_thread(us.apply_npu_power_mode)

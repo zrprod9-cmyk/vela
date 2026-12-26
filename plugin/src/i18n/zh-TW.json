@@ -413,6 +413,7 @@
   "npu_upd.errDsp": "此裝置缺少 NPU 硬體存取權限，可能需要更新系統。",
   "npu_upd.errBusy": "NPU 忙碌中，請稍候或重開主機後再試。",
   "npu_upd.errService": "無法啟動 NPU 服務。",
+  "npu_upd.errNoAndroid": "此版本尚無適用於 Android（DroidDeck）的 NPU 套件。",
   "npu_upd.errCheck": "新版 NPU 套件未通過啟動檢查。",
   "npu_upd.switchUser": "切換至免密碼 NPU",
   "warn.armada_game_tweaks": "Armada 遊戲調校正在覆蓋此遊戲的圖形啟動選項，可能與 Vela 衝突。",

@@ -25,7 +25,7 @@ export type NpuStatus = {
     fg_running?: boolean;
     selfcheck_mode?: string;
     unit_state?: string | null;
-    install_mode?: "user" | "sysext" | null;
+    install_mode?: "user" | "sysext" | "android" | null;
     cdsp_missing?: boolean;
     selfcheck_failed?: boolean;
     reason?: string | null;

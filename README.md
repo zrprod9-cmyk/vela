@@ -148,6 +148,8 @@ Thousands of indie games, JRPGs, classics, and older PC titles have no upscaler 
 
 Requires **armadaOS** with **Decky Loader**.
 
+DroidDeck support is on this fork. On the tested Odin 3, the NPU package installs, NPU upscaling runs, and Frame Generation runs. See [docs/droiddeck.md](docs/droiddeck.md) and the [fork release](https://github.com/randomblue24/vela/releases/tag/v0.34.0).
+
 ---
 
 ## Install
@@ -172,6 +174,8 @@ curl -fsSL https://github.com/zrprod9-cmyk/vela/releases/latest/download/install
 ```
 
 *(On older armadaOS builds before rootless NPU support, run the same command with `| sudo sh`. Full details and uninstall steps are in [npu/README.md](npu/README.md).)*
+
+On DroidDeck the NPU package is the Android bundle described in [docs/droiddeck.md](docs/droiddeck.md). This fork's release includes that bundle. **Install NPU** downloads it from [randomblue24/vela](https://github.com/randomblue24/vela/releases).
 
 <details>
 <summary><b>How to use, update, and uninstall</b></summary>

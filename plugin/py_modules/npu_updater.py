@@ -14,13 +14,14 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 
-REPO = "zrprod9-cmyk/vela"
+REPO = "randomblue24/vela"
 RELEASES_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 INSTALLER_URL = f"https://github.com/{REPO}/releases/latest/download/install-vela-npu.sh"
 UNINSTALLER_URL = f"https://github.com/{REPO}/releases/latest/download/uninstall-vela-npu.sh"
@@ -60,6 +61,12 @@ _PKG_RE = re.compile(r"^(?:X_VELA_NPU_PACKAGE|VELA_NPU_PACKAGE)=(\d+)\s*$", re.M
 _ASSET_RE = re.compile(r"^vela-npu-sysext-(\d+)\.raw$")
 _USER_ASSET_RE = re.compile(r"^vela-npu-user-(\d+)\.tar\.zst$")
 _USER_SHA_RE = re.compile(r"^vela-npu-user-(\d+)\.tar\.zst\.sha256$")
+_ANDROID_ASSET_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz$")
+_ANDROID_SHA_RE = re.compile(r"^vela-npu-android-(\d+)\.tar\.gz\.sha256$")
+_MODE_RE = re.compile(r"^X_VELA_NPU_MODE=(\w+)\s*$", re.MULTILINE)
+# A matching Android archive and sha256 file in one of these folders can be
+# installed when the GitHub release download is unavailable.
+LOCAL_ANDROID_DIRS = ("/sdcard/Download", "/storage/emulated/0/Download", "/storage/self/primary/Download")
 _SHA256_RE = re.compile(r"\b([0-9a-fA-F]{64})\b")
 
 
@@ -169,8 +176,17 @@ def installed_npu_info(home=None, ext_release_path=EXT_RELEASE_PATH, user_releas
     if u_rel:
         u_pkg = installed_npu_package(u_rel)
         if u_pkg is not None:
-            return {"pkg": u_pkg, "mode": "user"}
+            return {"pkg": u_pkg, "mode": "android" if _release_mode(u_rel) == "android" else "user"}
     return {"pkg": None, "mode": None}
+
+
+def _release_mode(release_path):
+    try:
+        with open(release_path, "r", encoding="utf-8", errors="replace") as f:
+            m = _MODE_RE.search(f.read(8192))
+        return m.group(1) if m else None
+    except OSError:
+        return None
 
 
 def _validate_tar_members(names):
@@ -279,6 +295,7 @@ def parse_release_npu(answer):
     user_asset_name = None
     user_sha256_url = None
     sha256sums_url = None
+    android = {}
     for a in answer.get("assets") or []:
         if not isinstance(a, dict):
             continue
@@ -287,6 +304,18 @@ def parse_release_npu(answer):
         m = _ASSET_RE.match(name)
         mu = _USER_ASSET_RE.match(name)
         mus = _USER_SHA_RE.match(name)
+        ma = _ANDROID_ASSET_RE.match(name)
+        if ma:
+            android["android_pkg"] = int(ma.group(1))
+            android["android_size"] = a.get("size")
+            android["android_asset_name"] = name
+            if url.startswith(EXPECTED_DOWNLOAD_ORIGIN):
+                android["android_url"] = url
+            continue
+        if _ANDROID_SHA_RE.match(name):
+            if url.startswith(EXPECTED_DOWNLOAD_ORIGIN):
+                android["android_sha256_url"] = url
+            continue
         if m:
             pkg = int(m.group(1))
             raw_size = a.get("size")
@@ -306,10 +335,13 @@ def parse_release_npu(answer):
             sha256sums_url = url
             if installer_sha256_url is None:
                 installer_sha256_url = url
-    if user_sha256_url is None and user_url and sha256sums_url and sha256sums_url.startswith(EXPECTED_DOWNLOAD_ORIGIN):
+    sums_ok = bool(sha256sums_url and sha256sums_url.startswith(EXPECTED_DOWNLOAD_ORIGIN))
+    if user_sha256_url is None and user_url and sums_ok:
         user_sha256_url = sha256sums_url
-    effective_pkg = pkg if pkg is not None else user_pkg
-    if effective_pkg is None or (not has_installer and not user_url):
+    if android.get("android_url") and not android.get("android_sha256_url") and sums_ok:
+        android["android_sha256_url"] = sha256sums_url
+    effective_pkg = pkg if pkg is not None else (user_pkg if user_pkg is not None else android.get("android_pkg"))
+    if effective_pkg is None or (not has_installer and not user_url and not android.get("android_url")):
         return None
     out = {
         "pkg": effective_pkg,
@@ -328,6 +360,7 @@ def parse_release_npu(answer):
         out["user_asset_name"] = user_asset_name
     if user_sha256_url:
         out["user_sha256_url"] = user_sha256_url
+    out.update({k: v for k, v in android.items() if v is not None})
     return out
 
 
@@ -357,6 +390,8 @@ def classify_error(error_str, lines=()):
     blob = " ".join([str(error_str or "")] + [str(x) for x in (lines or ())]).lower()
     if "bad_password" in blob or "incorrect password" in blob or "authentication failure" in blob:
         return "bad_password"
+    if "no_android_package" in blob:
+        return "no_android_package"
     if "sha256_mismatch" in blob or "sha256 does not match" in blob or "invalid_sha256" in blob or "checksum" in blob:
         return "sha256_mismatch"
     if "no space left" in blob or "enospc" in blob or "disk full" in blob:
@@ -379,8 +414,11 @@ class NpuUpdater:
                  ssl_context=None, ext_release_path=EXT_RELEASE_PATH, helper_path=HELPER_PATH,
                  stage_dir=STAGE_DIR, home=None, ext_raw_path=EXT_RAW_PATH,
                  rootless_check=None, user_dir=None, user_service_file=None,
-                 run_cmd=subprocess.run, on_complete=None):
+                 run_cmd=subprocess.run, on_complete=None, android_daemon=None, power_mode=None):
         self.settings_dir = settings_dir
+        self._android = android_daemon  # npu_android.AndroidNpuDaemon on an Android host (DroidDeck), else None
+        self._power_mode = power_mode
+        self._proc_net_unix = "/proc/net/unix"
         self.home = home
         self.cache_path = os.path.join(settings_dir, CACHE_FILE)
         self.install_log_path = os.path.join(settings_dir, INSTALL_LOG_FILE)
@@ -527,7 +565,51 @@ class NpuUpdater:
         u_rel = os.path.join(self._user_dir, USER_RELEASE_NAME) if self._user_dir else None
         return installed_npu_info(home=self.home, ext_release_path=self._ext_release_path, user_release_path=u_rel)
 
+    def job_running(self):
+        with self._lock:
+            return self._job["state"] == "running"
+
+    def _local_android(self):
+        """Newest local Android package and its sha256 file, or None."""
+        best = None
+        for d in LOCAL_ANDROID_DIRS:
+            try:
+                names = os.listdir(d)
+            except OSError:
+                continue
+            for name in names:
+                m = _ANDROID_ASSET_RE.match(name)
+                if not m:
+                    continue
+                archive = os.path.join(d, name)
+                sha = archive + ".sha256"
+                if not (os.path.isfile(archive) and os.path.isfile(sha)):
+                    continue
+                pkg = int(m.group(1))
+                if best is None or pkg > best[0]:
+                    best = (pkg, archive, sha)
+        if best is None:
+            return None
+        return best[1], best[2]
+
+    def _latest_pkg(self, c):
+        """Newest package for this host: Android hosts only take the Android bundle (a later sysext number is no update)."""
+        if self._android is not None:
+            local = self._local_android()
+            if local:
+                m = _ANDROID_ASSET_RE.match(os.path.basename(local[0]))
+                if m:
+                    return int(m.group(1))
+            if not isinstance(c, dict):
+                return None
+            return c.get("android_pkg")
+        if not isinstance(c, dict):
+            return None
+        return c.get("pkg")
+
     def is_rootless_ready(self):
+        if self._android is not None:
+            return True
         if self._rootless_check is not None:
             return bool(self._rootless_check())
         if not self.home and not self._user_dir:
@@ -559,7 +641,7 @@ class NpuUpdater:
                     threading.Thread(target=_bg, daemon=True).start()
                 else:
                     checking = True
-        latest_pkg = c.get("pkg") if isinstance(c, dict) else None
+        latest_pkg = self._latest_pkg(c)
         return {
             "installed_pkg": installed,
             "install_mode": info["mode"],
@@ -574,8 +656,7 @@ class NpuUpdater:
         """Zero-network cached check used for the System tab amber dot badge."""
         info = self._installed_info()
         installed = info["pkg"]
-        c = self._load_cache()
-        latest_pkg = c.get("pkg") if isinstance(c, dict) else None
+        latest_pkg = self._latest_pkg(self._load_cache())
         return bool(latest_pkg and (installed is None or latest_pkg > installed))
 
     def passwordless_ready(self, fresh=False):
@@ -603,15 +684,16 @@ class NpuUpdater:
         installed = info["pkg"]
         mode = info["mode"]
         rootless = self.is_rootless_ready()
-        can_mig = can_migrate_from_sysext(
+        android = self._android is not None
+        can_mig = (not android) and can_migrate_from_sysext(
             ext_raw_path=self._ext_raw_path,
             ext_release_path=self._ext_release_path,
             rootless=rootless,
         )
         latest = self.check_latest(force=refresh_remote) if refresh_remote else self._load_cache()
-        latest_pkg = latest.get("pkg") if isinstance(latest, dict) else None
+        latest_pkg = self._latest_pkg(latest)
         has_update = bool(latest_pkg and (installed is None or latest_pkg > installed))
-        pwless = True if (rootless and mode != "sysext") else self.passwordless_ready()
+        pwless = True if (android or (rootless and mode != "sysext")) else self.passwordless_ready()
         with self._lock:
             job = dict(self._job)
             job["lines"] = list(self._job["lines"][-12:])
@@ -622,8 +704,9 @@ class NpuUpdater:
             "can_migrate": can_mig,
             "latest_pkg": latest_pkg,
             "latest_tag": (latest.get("tag") if isinstance(latest, dict) else None),
-            "raw_size": (latest.get("raw_size") if isinstance(latest, dict) else None),
+            "raw_size": (latest.get("android_size" if android else "raw_size") if isinstance(latest, dict) else None),
             "has_update": has_update,
+            "android_host": android,
             "passwordless": pwless,
             "job": job,
         }
@@ -636,8 +719,9 @@ class NpuUpdater:
                 return {"ok": True, "already_running": True}
         self._pwless_cache = None
         info = self._installed_info()
+        android = self._android is not None
         rootless = self.is_rootless_ready()
-        if rootless and info["mode"] != "sysext":
+        if android or (rootless and info["mode"] != "sysext"):
             with self._lock:
                 self._job = {
                     "state": "running",
@@ -650,9 +734,9 @@ class NpuUpdater:
                     "started_at": float(self.now()),
                     "finished_at": 0.0,
                 }
-            t = threading.Thread(target=self._run_user_worker, daemon=True)
+            t = threading.Thread(target=self._run_user_worker, kwargs={"android": android}, daemon=True)
             t.start()
-            return {"ok": True, "passwordless": True, "mode": "user"}
+            return {"ok": True, "passwordless": True, "mode": "android" if android else "user"}
 
         pwless = self.passwordless_ready(fresh=True)
         if not pwless and not password:
@@ -1029,11 +1113,89 @@ class NpuUpdater:
             raise RuntimeError(f"tar_extract_failed:{(r_ext.stderr or '').strip()[:160]}")
         _verify_extracted_tree(dst_dir)
 
-    def _run_user_worker(self):
-        """Zero-sudo rootless NPU package install/update into ~/.local/share/vela/npu + user systemd service."""
+    @staticmethod
+    def _safe_extract_tar_gz(archive_path, dst_dir):
+        with tarfile.open(archive_path, "r:gz") as tf:
+            members = tf.getmembers()
+            _validate_tar_members([m.name for m in members])
+            for m in members:
+                if not (m.isfile() or m.isdir() or m.issym()):
+                    raise ValueError(f"unsafe_tar_member:{m.name}")
+            os.makedirs(dst_dir, exist_ok=True)
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(dst_dir, members=members, filter="data")
+            else:
+                tf.extractall(dst_dir, members=members)
+        _verify_extracted_tree(dst_dir)
+
+    def _android_power_mode(self):
+        try:
+            return self._power_mode() if self._power_mode else None
+        except Exception:
+            return None
+
+    def _android_start_and_wait(self, emit, timeout=600.0):
+        """Start the supervisor and wait until fsr4npud listens. Returns npu_off (daemon exited 4: self-check off).
+
+        fsr4npud compiles missing graphs before it binds any socket, so the first start can take minutes.
+        """
+        d = self._android
+        res = d.start(power_mode=self._android_power_mode())
+        if not res.get("ok"):
+            raise RuntimeError(f"service_start_failed:{res.get('error')}")
+        t0 = time.monotonic()
+        up_since = None
+        next_note = t0 + 30.0
+        while time.monotonic() - t0 < timeout:
+            try:
+                with open(self._proc_net_unix, "r", encoding="utf-8", errors="replace") as f:
+                    listening = "@fsr4npud_" in f.read()
+                readable = True
+            except OSError:
+                listening, readable = False, False
+            if d.daemon_pid():
+                if listening:
+                    return False
+                up_since = up_since or time.monotonic()
+                if not readable and time.monotonic() - up_since >= 5.0:
+                    return False
+            else:
+                up_since = None
+                if not d.supervisor_pid():
+                    rc, _ = d.last_exit()
+                    # start() waits for supervisor.pid, but a just-started shell can
+                    # still be invisible for a moment. Do not treat that as an exit.
+                    if rc is None and time.monotonic() - t0 < 5.0:
+                        time.sleep(0.05)
+                        continue
+                    if rc == 4:
+                        return True
+                    raise RuntimeError(f"service_start_failed:fsr4npud exited {rc}")
+            if time.monotonic() >= next_note:
+                emit(f"  fsr4npud still preparing graphs ({int(time.monotonic() - t0)} s)")
+                next_note += 30.0
+            time.sleep(0.5)
+        raise RuntimeError("service_start_failed:fsr4npud did not start listening")
+
+    def _run_android_checker(self, timeout=240):
+        """fsr4npu-check is Bionic too; run it through the system linker by its real path (the hook leaves argv alone)."""
+        sh = self._android.sh
+        script = 'D=$(pwd -P); export LD_LIBRARY_PATH="$D/lib"; exec "$0" "$D/bin/fsr4npu-check" "$@"'
+        return self._run_cmd(
+            [sh, "-c", script, self._android.linker, "--name", "fsr4npud_nf4_k1h", "--runs", "5"],
+            capture_output=True, text=True, timeout=timeout, cwd=self._user_dir,
+            env={"PATH": "/system/bin:/vendor/bin"},
+        )
+
+    def _run_user_worker(self, android=False):
+        """Zero-sudo rootless NPU package install/update into ~/.local/share/vela/npu.
+
+        Linux: user systemd service. Android host (DroidDeck): no systemd, the plugin supervises the Bionic daemon.
+        """
+        kind = "android" if android else "user"
         stage_dir = self._stage_dir()
-        env = _clean_subproc_env(stage_dir=stage_dir, user_systemd=True)
-        logf = self._open_install_log(f"mode=user stage={stage_dir}")
+        env = _clean_subproc_env(stage_dir=stage_dir, user_systemd=not android)
+        logf = self._open_install_log(f"mode={kind} stage={stage_dir}")
         archive_path = None
         extract_dir = None
 
@@ -1061,7 +1223,32 @@ class NpuUpdater:
         unit_backup = None
         had_old_unit = False
 
+        def _stop_service():
+            if android:
+                self._android.stop()
+            else:
+                self._run_cmd(["systemctl", "--user", "stop", "vela-npu.service"], capture_output=True, text=True, timeout=20, env=env)
+
         def _capture_failure_diag():
+            if android:
+                rc, _ = self._android.last_exit()
+                _emit(f"--- fsr4npud last exit: {rc} ---")
+                try:
+                    with open(self._android.log_path, "r", encoding="utf-8", errors="replace") as f:
+                        for ln in f.read().splitlines()[-15:]:
+                            _emit("  " + ln)
+                except OSError:
+                    pass
+                try:
+                    daemon_log = os.path.join(getattr(self._android, "run_dir", "") or "", "diag", "daemon.log")
+                    with open(daemon_log, "r", encoding="utf-8", errors="replace") as f:
+                        for ln in f.read().splitlines()[-15:]:
+                            _emit("  " + ln)
+                except OSError:
+                    pass
+                nodes = [n for n in ("/dev/adsprpc-smd", "/dev/adsprpc-smd-secure", CDSP_DEV_PATH) if os.path.exists(n)]
+                _emit(f"--- dsp nodes: {' '.join(nodes) or 'none visible'} ---")
+                return
             for label, cmd in (
                 ("journalctl --user vela-npu", ["journalctl", "--user", "-b", "-u", "vela-npu.service", "--no-pager", "-n", "25"]),
                 ("cdsprpcd.service", ["systemctl", "is-active", "cdsprpcd.service"]),
@@ -1082,7 +1269,7 @@ class NpuUpdater:
                 return False
             _emit("== rolling back to previous NPU package")
             try:
-                self._run_cmd(["systemctl", "--user", "stop", "vela-npu.service"], capture_output=True, text=True, timeout=20, env=env)
+                _stop_service()
             except Exception:
                 pass
             try:
@@ -1094,6 +1281,10 @@ class NpuUpdater:
                 os.replace(backup_dir, self._user_dir)
                 if os.path.exists(failed_dir):
                     shutil.rmtree(failed_dir, ignore_errors=True)
+                if android:
+                    self._android.start(power_mode=self._android_power_mode())
+                    _emit("VELA_NPU_ROLLED_BACK")
+                    return True
                 if had_old_unit and unit_backup and os.path.isfile(unit_backup):
                     os.replace(unit_backup, self._user_service_file)
                 self._run_cmd(["systemctl", "--user", "daemon-reload"], capture_output=True, text=True, timeout=20, env=env)
@@ -1105,62 +1296,80 @@ class NpuUpdater:
                 return False
 
         try:
-            if not self._user_dir or not self._user_service_file:
+            if not self._user_dir or (not android and not self._user_service_file):
                 _emit("ERROR user install paths are not configured")
                 _finish_logged("error", "no_user_dir", 1)
                 return
+            local = self._local_android() if android else None
             info = self._load_cache()
-            if not isinstance(info, dict) or not info.get("user_url") or not info.get("user_sha256_url"):
+            if not local and (not isinstance(info, dict) or not info.get(f"{kind}_url") or not info.get(f"{kind}_sha256_url")):
                 refreshed = self.check_latest(force=True)
-                if isinstance(refreshed, dict) and refreshed.get("user_url"):
+                if isinstance(refreshed, dict) and refreshed.get(f"{kind}_url"):
                     info = refreshed
-            user_url = info.get("user_url") if isinstance(info, dict) else None
-            if not user_url or not str(user_url).startswith(EXPECTED_DOWNLOAD_ORIGIN):
-                _emit("ERROR no rootless user NPU package in latest release")
-                _finish_logged("error", "no_user_package", 1)
+            user_url = None if local else (info.get(f"{kind}_url") if isinstance(info, dict) else None)
+            if not local and (not user_url or not str(user_url).startswith(EXPECTED_DOWNLOAD_ORIGIN)):
+                _emit(f"ERROR no {kind} NPU package in latest release")
+                _finish_logged("error", f"no_{kind}_package", 1)
+                return
+            if android and not local and not info.get("android_sha256_url"):
+                _emit("ERROR the Android NPU package has no sha256")
+                _finish_logged("error", "invalid_sha256_manifest", 1)
                 return
 
-            asset_name = info.get("user_asset_name") or os.path.basename(user_url)
-            _emit(f"== 1. downloading user NPU package ({asset_name})")
+            asset_name = os.path.basename(local[0]) if local else (info.get(f"{kind}_asset_name") or os.path.basename(user_url))
+            _emit(f"== 1. downloading {kind} NPU package ({asset_name})")
             expected_sha = None
-            sha_url = info.get("user_sha256_url")
-            if sha_url:
+            sha_url = local[1] if local else info.get(f"{kind}_sha256_url")
+            if sha_url and local:
+                with open(sha_url, "r", encoding="utf-8", errors="replace") as sf:
+                    expected_sha = parse_sha256_manifest(sf.read(), asset_name)
+                if not expected_sha:
+                    raise ValueError("invalid_sha256_manifest")
+            elif sha_url:
                 sha_raw = self._fetch_text(sha_url, timeout=20, max_bytes=64 * 1024)
                 expected_sha = parse_sha256_manifest(sha_raw.decode("utf-8", "replace"), asset_name)
                 if not expected_sha:
                     raise ValueError("invalid_sha256_manifest")
             archive_path = os.path.join(stage_dir, asset_name)
-            self._download_verified(user_url, archive_path, timeout=180, expected_sha256=expected_sha)
+            if local:
+                shutil.copyfile(local[0], archive_path)
+                verify_download(archive_path, expected_sha256=expected_sha)
+            else:
+                self._download_verified(user_url, archive_path, timeout=180, expected_sha256=expected_sha)
             if expected_sha:
                 _emit("  sha256 ok")
 
-            _emit("== 3. extracting user NPU package")
-            self._run_cmd(["systemctl", "--user", "stop", "vela-npu.service"], capture_output=True, text=True, timeout=20, env=env)
-            for _ in range(4):
-                try:
-                    r_act = self._run_cmd(
-                        ["systemctl", "--user", "is-active", "vela-npu.service"],
-                        capture_output=True, text=True, timeout=5, env=env,
-                    )
-                    st_act = (r_act.stdout or "").strip()
-                    if st_act not in ("active", "deactivating", "reloading"):
+            _emit(f"== 3. extracting {kind} NPU package")
+            _stop_service()
+            if not android:
+                for _ in range(4):
+                    try:
+                        r_act = self._run_cmd(
+                            ["systemctl", "--user", "is-active", "vela-npu.service"],
+                            capture_output=True, text=True, timeout=5, env=env,
+                        )
+                        st_act = (r_act.stdout or "").strip()
+                        if st_act not in ("active", "deactivating", "reloading"):
+                            break
+                    except Exception:
                         break
-                except Exception:
-                    break
-                time.sleep(1)
-            else:
-                try:
-                    self._run_cmd(["systemctl", "--user", "kill", "-s", "SIGKILL", "vela-npu.service"], capture_output=True, text=True, timeout=5, env=env)
-                except Exception:
-                    pass
+                    time.sleep(1)
+                else:
+                    try:
+                        self._run_cmd(["systemctl", "--user", "kill", "-s", "SIGKILL", "vela-npu.service"], capture_output=True, text=True, timeout=5, env=env)
+                    except Exception:
+                        pass
             parent = os.path.dirname(os.path.normpath(self._user_dir))
             os.makedirs(parent, exist_ok=True)
             extract_dir = self._user_dir + ".new"
             backup_dir = self._user_dir + ".old"
-            unit_backup = self._user_service_file + ".old"
+            unit_backup = None if android else self._user_service_file + ".old"
             if os.path.exists(extract_dir):
                 shutil.rmtree(extract_dir, ignore_errors=True)
-            self._safe_extract_tar_zst(archive_path, extract_dir, env)
+            if android:
+                self._safe_extract_tar_gz(archive_path, extract_dir)
+            else:
+                self._safe_extract_tar_zst(archive_path, extract_dir, env)
 
             # Unwrap single top-level directory if the tarball wraps its payload (e.g. vela-npu/...)
             entries = [e for e in os.listdir(extract_dir) if not e.startswith(".")]
@@ -1172,9 +1381,16 @@ class NpuUpdater:
 
             # Ensure release.env records the installed package number if the archive omitted it
             rel_path = os.path.join(payload_dir, USER_RELEASE_NAME)
-            if not os.path.isfile(rel_path) and info.get("user_pkg"):
+            local_pkg = None
+            if local:
+                m_local = _ANDROID_ASSET_RE.match(os.path.basename(local[0]))
+                if m_local:
+                    local_pkg = int(m_local.group(1))
+            if not os.path.isfile(rel_path) and (local_pkg or (isinstance(info, dict) and info.get(f"{kind}_pkg"))):
                 with open(rel_path, "w", encoding="utf-8", newline="\n") as rf:
-                    rf.write(f"X_VELA_NPU_PACKAGE={int(info['user_pkg'])}\n")
+                    rf.write(f"X_VELA_NPU_PACKAGE={local_pkg if local_pkg else int(info[f'{kind}_pkg'])}\n")
+                    if android:
+                        rf.write("X_VELA_NPU_MODE=android\n")
 
             if payload_dir != extract_dir:
                 flat_dir = self._user_dir + ".swap"
@@ -1189,7 +1405,7 @@ class NpuUpdater:
             had_old = os.path.exists(self._user_dir)
             if had_old:
                 os.replace(self._user_dir, backup_dir)
-            had_old_unit = os.path.isfile(self._user_service_file)
+            had_old_unit = (not android) and os.path.isfile(self._user_service_file)
             if had_old_unit:
                 shutil.copy2(self._user_service_file, unit_backup)
             try:
@@ -1200,6 +1416,27 @@ class NpuUpdater:
                 if had_old and os.path.exists(backup_dir) and not os.path.exists(self._user_dir):
                     os.replace(backup_dir, self._user_dir)
                 raise
+
+            if android:
+                _emit("== 4. starting Android NPU daemon (first start compiles the graphs, this can take minutes)")
+                npu_off = self._android_start_and_wait(_emit)
+                if not npu_off and os.path.isfile(os.path.join(self._user_dir, "bin", "fsr4npu-check")):
+                    _emit("== 6. checking Android NPU graphs")
+                    r_chk = self._run_android_checker()
+                    for ln in ((r_chk.stdout or "") + "\n" + (r_chk.stderr or "")).splitlines():
+                        if ln.strip():
+                            _emit(ln.strip())
+                    if r_chk.returncode == 4:
+                        npu_off = True
+                    elif r_chk.returncode != 0:
+                        raise RuntimeError(f"selfcheck_failed:{r_chk.returncode}")
+                if backup_dir and os.path.exists(backup_dir):
+                    shutil.rmtree(backup_dir, ignore_errors=True)
+                if npu_off:
+                    _finish_logged("ok_npu_off", "npu_selfcheck_off", 3)
+                else:
+                    _finish_logged("ok", None, 0)
+                return
 
             _emit("== 4. starting user vela-npu.service")
             os.makedirs(os.path.dirname(self._user_service_file), exist_ok=True)
@@ -1278,6 +1515,14 @@ class NpuUpdater:
         """Cleanly stop and remove the rootless user-space NPU package and user systemd unit."""
         if game_running:
             return {"ok": False, "error": "game_running"}
+        if self._android is not None:
+            self._android.stop()
+            if self._user_dir and os.path.exists(self._user_dir):
+                shutil.rmtree(self._user_dir, ignore_errors=True)
+            with self._lock:
+                self._job = {"state": "idle", "stage": "", "error": None, "exit_code": None,
+                             "lines": [], "started_at": 0.0, "finished_at": 0.0}
+            return {"ok": True, "uninstalled": True}
         env = _clean_subproc_env(user_systemd=True)
         try:
             self._run_cmd(["systemctl", "--user", "disable", "--now", "vela-npu.service"], capture_output=True, text=True, timeout=20, env=env)

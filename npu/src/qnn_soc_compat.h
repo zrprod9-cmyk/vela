@@ -4,7 +4,9 @@
 // QNN HTP hardware is SM8650/v75-compatible but whose soc_id is missing from
 // libQnnHtp.so's hardcoded table ("No Snapdragon SOC detected", error 0xfa0).
 
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(FSR4NPUD_AS_LIBRARY)
+// Standalone executables only. On Android the daemon is started by linker64, and QNN still reads soc_id itself:
+// CQ8725S (706) is missing from libQnnHtp's table, same as on Linux.
+#if defined(__linux__) && !defined(FSR4NPUD_AS_LIBRARY)
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE

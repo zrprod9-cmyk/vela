@@ -91,9 +91,11 @@ extern "C" {
 #include <vector>
 #include <dlfcn.h>
 #ifdef __ANDROID__
+#include "qnn_android_ns.h"
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #include <linux/memfd.h>
+#include <sys/wait.h>
 #elif !defined(FSR4NPUD_AS_LIBRARY)
 #include <execinfo.h>
 #include <sys/wait.h>
@@ -120,6 +122,9 @@ extern "C" {
 #include "fsr4npud_options.h"
 #include "vwp2_index.h"
 using namespace std;
+#if defined(__ANDROID__) && !defined(FSR4NPUD_AS_LIBRARY)
+static constexpr const char* kAndroidLinker = "/system/bin/linker64";
+#endif
 
 static double now_ms() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static double T0;
@@ -657,6 +662,9 @@ static bool qnnOpen() {   // backend, device, power id, rpcmem: the fastrpc sess
   if (const char* mapped = velaSocCompatInit(&realSid, &why)) {
     logf("soc_id compat: real=%d -> QNN=%.*s (%s)", realSid, (int)strcspn(mapped, "\r\n"), mapped, why ? why : "compat");
   }
+#ifdef __ANDROID__
+  velaAllowVendorCdsp();
+#endif
   void* hs = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL); void* hb = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL); void* hr = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_GLOBAL);
 #ifdef FSR4NPUD_AS_LIBRARY
   gQnnSystemSo = hs; gQnnHtpSo = hb; gRpcSo = hr;
@@ -2725,7 +2733,7 @@ static string cacheBinPath(const Graph* g, bool low4) {
   return cacheDirForMode(low4) + "/" + g->wpackEntry + ".bin";
 }
 static string cacheTagPath(const string& binPath) { return binPath + ".tag"; }
-#if !defined(FSR4NPUD_AS_LIBRARY) && !defined(__ANDROID__)
+#if !defined(FSR4NPUD_AS_LIBRARY)
 static bool mkdirsRecursive(const string& dir) {
   if (dir.empty()) return true;
   string cur;
@@ -2793,7 +2801,7 @@ static bool isCacheFresh(const Graph* g, const string& binPath, bool low4) {
 static bool compileGraphIfNeeded(const Graph* g, const string& outBin, bool low4) {
   if (!g || !g->fromWpack) return true;
   if (isCacheFresh(g, outBin, low4)) return true;
-#if !defined(FSR4NPUD_AS_LIBRARY) && !defined(__ANDROID__)
+#if !defined(FSR4NPUD_AS_LIBRARY)
   std::lock_guard<std::mutex> clk(gCompileMu);
   if (isCacheFresh(g, outBin, low4)) return true;
   if (optCompilerBin.empty()) {
@@ -2836,19 +2844,25 @@ static bool compileGraphIfNeeded(const Graph* g, const string& outBin, bool low4
     dup2(pfd[1], STDOUT_FILENO);
     dup2(pfd[1], STDERR_FILENO);
     close(pfd[1]);
-    vector<const char*> args = {
+    vector<const char*> args;
+#ifdef __ANDROID__
+    // Apps targeting API 29+ may not execve() files in their data directory; the system linker may still load them.
+    const bool viaLinker = access(kAndroidLinker, X_OK) == 0;
+    if (viaLinker) args.push_back(kAndroidLinker);
+#endif
+    args.insert(args.end(), {
       optCompilerBin.c_str(),
       "--wpack", g->wpackPath.c_str(),
       "--graph", g->wpackEntry.c_str(),
       "--out", outBin.c_str(),
       "--lib", libPath.c_str(),
-    };
+    });
     if (applyLow4) {
       args.push_back("--vtcm"); args.push_back("4");
       args.push_back("--patch-vtcm-mb"); args.push_back("8");
     }
     args.push_back(nullptr);
-    execv(optCompilerBin.c_str(), const_cast<char* const*>(args.data()));
+    execv(args[0], const_cast<char* const*>(args.data()));
     fprintf(stderr, "FAIL: execv(%s): %s\n", optCompilerBin.c_str(), strerror(errno));
     _exit(127);
   }

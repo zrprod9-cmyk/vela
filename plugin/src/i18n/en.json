@@ -413,6 +413,7 @@
   "npu_upd.errDsp": "This device is missing NPU hardware access. An OS update may be needed.",
   "npu_upd.errBusy": "The NPU is busy. Wait a moment or restart the console and try again.",
   "npu_upd.errService": "Could not start the NPU service.",
+  "npu_upd.errNoAndroid": "This release has no NPU package for Android (DroidDeck) yet.",
   "npu_upd.errCheck": "The new NPU package did not pass its startup check.",
   "npu_upd.switchUser": "Switch to Password-Free NPU",
   "warn.armada_game_tweaks": "Armada game tweaks are overriding graphics launch settings for this game and may conflict with Vela.",
