@@ -21191,7 +21191,10 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL npufg_GetDeviceProcAddr(VkDevice dev, c
   if (!strcmp(name, "vkCmdEndRendering")) return d->cmdEndRendering ? (PFN_vkVoidFunction)vl_CmdEndRendering : nullptr;
   if (!strcmp(name, "vkCmdBeginRenderingKHR")) return d->cmdBeginRenderingKHR ? (PFN_vkVoidFunction)vl_CmdBeginRenderingKHR : nullptr;
   if (!strcmp(name, "vkCmdEndRenderingKHR")) return d->cmdEndRenderingKHR ? (PFN_vkVoidFunction)vl_CmdEndRenderingKHR : nullptr;
-  if (!strcmp(name, "vkCmdSetFragmentShadingRateKHR")) return (d->vrs.armed && d->vrs.cmdSetFsr) ? (PFN_vkVoidFunction)vl_CmdSetFragmentShadingRateKHR : nullptr;
+  // An application can enable fragment shading rate even when Vela VRS is off.
+  // In that case leave the application's entry point to the next layer.
+  if (!strcmp(name, "vkCmdSetFragmentShadingRateKHR") && d->vrs.armed && d->vrs.cmdSetFsr)
+    return (PFN_vkVoidFunction)vl_CmdSetFragmentShadingRateKHR;
   if (!strcmp(name, "vkCmdBindPipeline")) return d->cmdBindPipe ? (PFN_vkVoidFunction)vl_CmdBindPipeline : nullptr;
   if (!strcmp(name, "vkCmdPipelineBarrier")) return d->cmdBarrier ? (PFN_vkVoidFunction)vl_CmdPipelineBarrier : nullptr;
   if (!strcmp(name, "vkCmdPipelineBarrier2")) return d->cmdBarrier2 ? (PFN_vkVoidFunction)vl_CmdPipelineBarrier2 : nullptr;
